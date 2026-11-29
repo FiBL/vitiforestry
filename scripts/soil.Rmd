@@ -57,7 +57,7 @@ color_tree <-  c(
   "tree"  =       "#35523A")
 
 
-# here assign the four colors => two shades of purple for control and two shaded of green for tree
+# here assign the four colors => two shades of purple for control and two shades of green for tree
 four_colors <- c("subsoil_tree" = "#8CB164",
                  "topsoil_tree" = "#35523A",
                  "subsoil_no tree" = "#DCB6EB",
@@ -177,7 +177,7 @@ soil <- soil%>%
 
 
 
-## all explantory variables should be factor
+## all explanatory variables should be factor
 soil <- soil %>%
 mutate(across(c("Salix_row", "slope_position","tree_presence","vine_zone","depth","cld_code", "location_code", "color_code", "year"), as.factor))
 
@@ -227,15 +227,15 @@ env <-soil %>%
 
 scaled <- scale(soil_selected)
 
-# since we are using permutations, it's best to 
+# since we are using permutations, set a seed so that the results are reproducible
 set.seed(8037)
 
-# this was my original PERMONOVA
+# this was my original PERMANOVA
 
 adonis2(scaled ~ depth +slope_position +Salix_row +vine_zone+  year +tree_presence , data = env,  by = "margin", method = "euclidean", permutations = 999)
 
 
-# but CLaude said: "This run still permutes the samples freely, but samples from the same point at two depths, two zones and two years aren't independent."
+# but Claude said: "This run still permutes the samples freely, but samples from the same point at two depths, two zones and two years aren't independent."
 
 
 ```
@@ -316,7 +316,7 @@ write.csv(
 ```
 
 ```{r}
-# Principle component analysis
+# Principal component analysis
 pca_res <- prcomp(scaled)
 
  
@@ -491,7 +491,7 @@ env_sub <-soil_sub %>%
 ## PCA topsoil
 
 ```{r}
-# Principle component analysis
+# Principal component analysis
 scaled <- scale(top_selected)
 pca_res <- prcomp(scaled)
 
@@ -570,10 +570,10 @@ print(pca_top)
 ## final figure (supplemental)
 
 
-## PCA subpsoil
+## PCA subsoil
 
 ```{r}
-# Principle component analysis
+# Principal component analysis
 scaled <- scale(sub_selected)
 pca_res <- prcomp(scaled)
 

@@ -12,7 +12,7 @@ urlcolor: blue
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, cache = FALSE, options(scipen=999))
 suppressPackageStartupMessages(library(tidyverse))
-library("vegan") # not sure if it necessary because it is in phyloseq
+library("vegan") # not sure if it is necessary because it is in phyloseq
 library("phyloseq")
 library("genefilter")  # filterfun
 library("RColorBrewer")
@@ -113,7 +113,7 @@ The library was sequenced by the NGS Platform in Bern (PB217) in March 2024 with
 
 OTU library was prepared by Jean-Claude Walser in March 2024.
 
-For now, remove control samples from the physeq object but it would be nice to analyze them at some point (check what Saksia did or what I did with Ines's data)
+For now, remove control samples from the physeq object but it would be nice to analyze them at some point (check what Saskia did or what I did with Ines's data)
 
 # OTU table
 
@@ -183,7 +183,7 @@ sample_data(physeq)  <- sample_table
 
 
 ```{r}
-# remove OTUs which absent in this field experiment and singletons
+# remove OTUs which are absent in this field experiment and singletons
 
 flist    <- filterfun(kOverA(1, 2)) # k samples with more than A reads
 
@@ -245,7 +245,7 @@ molten_dat_phylum_merge<- molten_dat_phylum_merge %>%
 
 
 ```{r}
-### Defining  colors by phylum
+### Defining colors by phylum
 
 # display.brewer.pal(8, name = "Set2")
 # brewer.pal(8, name = "Set2")
@@ -552,7 +552,7 @@ if(makeFig == TRUE) ggsave(
 
 # remove Anthophyta and 
 
-Here we decide to keep only those sequences which are  Fungi as Kindom.
+Here we decide to keep only those sequences which are Fungi as Kingdom.
 
 
 ```{r}
@@ -622,7 +622,7 @@ m2
 
 ```
 
-There is no evidence for an effect of habitat type, so not need to rarefy the data.
+There is no evidence for an effect of habitat type, so no need to rarefy the data.
 
 ## rarefaction plot
 
@@ -709,7 +709,7 @@ richness <- specnumber(otu_table(physeq), MARGIN = 2)
 # Jost Diversity
 shannon <- exp(diversity(otu_table(physeq), MARGIN = 2))
 
-# Hill's ratio  also called Sheldon's evenness
+# Hill's ratio also called Sheldon's evenness
 evenness <- shannon/richness
 
 number_sequences_perSample <-sample_sums(physeq)

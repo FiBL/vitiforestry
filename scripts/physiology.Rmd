@@ -63,15 +63,15 @@ In this script, I analyzed `Water_potential_mpa` and `A` which is a measure of C
 
 For some response variables, the measurements were performed at multiple dates.
 
-For each response variables, there are 8 (in 2023) and 5 (in 2024) replicate trees. Each measurement is described by the variables: 
+For each response variable, there are 8 (in 2023) and 5 (in 2024) replicate trees. Each measurement is described by the variables: 
 
 1. `Salix` which is the row in the vineyard where the trees are present (there are two rows of trees)
 
 2. `Tree_number` which tree from the top of the vineyard
 
-3. `Tree_position`, which can be `up`, `mid` and `down` and refer approximately to the position of the tree in the vineyards.
+3. `Tree_position`, which can be `up`, `mid` and `down` and refer approximately to the position of the tree in the vineyard.
 
-4. four `Measurement_position`: A which will be recoded as "sun", B for "tree", C for "shade", and D for"control" (Figure 1). 
+4. four `Measurement_position`: A which will be recoded as "sun", B for "tree", C for "shade", and D for "control" (Figure 1). 
 
 All four variables are concatenated into a new variable `ID`, which identifies one sampling point (one grapevine at one measurement position next to one tree). Each `ID` is measured repeatedly over the dates, so `ID` is used for plotting and as the random effect in the mixed effect models (8 trees x 4 positions = 32 levels in 2023, 5 trees x 4 positions = 20 levels in 2024).
 
@@ -120,7 +120,7 @@ phys_2023 <- phys_2023%>%
 phys_2023$Date <- as.Date(phys_2023$Date, format = "%d.%m.%Y")
 
 
-## all explantory variables should be factor
+## all explanatory variables should be factor
 phys_2023 <- phys_2023 %>%
 mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "Tree", "ID"), as.factor))
 
@@ -158,7 +158,7 @@ phys_2024 <- phys_2024%>%
 phys_2024$Date <- as.Date(phys_2024$Date, format = "%d.%m.%Y")
 
 
-## all explantory variables should be factor
+## all explanatory variables should be factor
 phys_2024 <- phys_2024 %>%
 mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "Tree", "ID"), as.factor))
 
@@ -463,7 +463,7 @@ contrast(
 ```
 
 
-## CIRAS assmilation 2023
+## CIRAS assimilation 2023
 
 
 ```{r}
@@ -475,7 +475,7 @@ assimilation_2023 <- droplevels(assimilation_2023)
 
 ```
 
-Assmilation was measured at two time points in 2023.
+Assimilation was measured at two time points in 2023.
 
 ```{r, eval = FALSE}
 assimilation_2023 %>% group_by(Date, Measurement_position) %>% count()
@@ -583,7 +583,7 @@ write.csv(
 )
 ```
 
-## CIRAS assmilation 2024
+## CIRAS assimilation 2024
 
 
 ```{r}
@@ -594,7 +594,7 @@ assimilation_2024 <- droplevels(assimilation_2024)
 
 ```
 
-Assmilation was measured at two time points in 2024.
+Assimilation was measured at two time points in 2024.
 
 ```{r, eval = FALSE}
 assimilation_2024 %>% group_by(Date, Measurement_position) %>% count()
