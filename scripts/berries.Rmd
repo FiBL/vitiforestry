@@ -1,5 +1,5 @@
 ---
-title: "Vitiforst Berry"
+title: "Berry"
 author: "Natacha Bodenhausen"
 date: "`r Sys.Date()`"
 output:
@@ -47,14 +47,14 @@ my_cols <- c(
 
 
 ```{r, echo = TRUE}
-berry_2023 <- read_csv("../data/berry_data/A_Vitiforst_Salix_Berry_2023.csv", col_types = "fffff")
+berry_2023 <- read_csv("../data/berry/A_Vitiforst_Salix_Berry_2023.csv", col_types = "fffff")
 
 
 ```
 
 
 ```{r, echo = TRUE}
-berry_2024 <- read_csv("../data/berry_data/A_Vitiforst_Salix_Berry_2024.csv", col_types = "fffff")
+berry_2024 <- read_csv("../data/berry/A_Vitiforst_Salix_Berry_2024.csv", col_types = "fffff")
 
 berry_2024 <- berry_2024 %>%
   dplyr::filter(!is.na(berry_weight))
@@ -914,7 +914,7 @@ six_plots <-plot_grid(plot_ratio_2023+theme_main ,
 
 #print(two_stacked)
 
-if(makeFig == TRUE) ggsave("../final_figures/Berries.png",
+if(makeFig == TRUE) ggsave("../figures/Berries.png",
                            six_plots,
                            width = 17, 
                            height = 22, 
