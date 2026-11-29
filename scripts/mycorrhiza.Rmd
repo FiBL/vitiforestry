@@ -1,0 +1,1049 @@
+---
+title: "Mycorrhizal communities of Vitiforst project"
+author: Natacha Bodenhausen
+date: '`r Sys.Date()`'
+output:
+  pdf_document:
+        toc: yes
+urlcolor: blue
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, cache = FALSE, options(scipen=999))
+suppressPackageStartupMessages(library(tidyverse))
+library("vegan") # not sure if it necessary because it is in phyloseq
+library("phyloseq")
+library("genefilter")  # filterfun
+library("RColorBrewer")
+library(lmerTest)
+library(lme4)
+library(nlme)
+
+# same color as ggplot
+gg_color_hue <- function(n) {
+  hues = seq(15, 375, length = n + 1)
+  hcl(h = hues, l = 65, c = 100)[1:n]
+}
+
+set.seed(8037)
+```
+
+
+```{r}
+my_theme <- theme_bw() +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())
+
+  
+theme_main <-theme(text = element_text(size = 10))
+
+theme_presentation <-theme(text = element_text(size = 20))
+
+
+color_plot <-  c(
+  "Root_Salix"      =    "#01665E",  
+  "Root_Vine"  =       "#80CDC1",     
+  "Soil_Salix"    =    "#8C510A",
+  "Soil_Vine" = "#D8B365")
+
+color_slope <-  c(
+  "Uphill"      =    "lightblue",  
+  "Midsection"  =       "#0072B2",     
+  "Downhill"    =    "darkblue")
+
+color_otu <- c(
+  "Salix"      =    "#01665E",  
+  "Vine"  =       "#80CDC1")
+
+
+makeFig <- TRUE
+```
+
+
+
+\newpage
+
+# Material and methods 
+
+
+```{r, eval = TRUE}
+sample_table <- read.table("../data/mycorrhiza_data/Sample_Excel.txt",
+                           header = TRUE)
+
+
+sample_table <- sample_table %>% unite(col = "habitat_species",
+                      c("Sample_Type","Sample_Specification"),
+                      remove = FALSE)
+
+
+# remove control samples
+sample_table <-sample_table  %>% filter(Sample_Type %in% c("Soil", "Root"))
+
+# Salix are in two rows
+ sample_table <- sample_table %>%
+  mutate(salix_row = case_when(
+           Position_Row == "10" ~ "10",
+           Position_Row == "11" ~ "10",
+           Position_Row == "12" ~ "10",
+           Position_Row == "15" ~ "10", 
+           Position_Row == "20" ~ "20",
+           Position_Row == "21" ~ "20",
+           Position_Row == "22" ~ "20",
+           Position_Row == "25" ~ "20"))
+
+
+
+# create a new variable which is the location
+sample_table <- sample_table %>%
+  unite("location", c("Slope_Position","salix_row"), remove = FALSE)
+
+#levels(as.factor(sample_table$location))
+
+sample_table <- sample_table %>% column_to_rownames("jean_claude")
+
+
+```
+
+This library was prepared by Saskia Durisch and Sonja Reinhard in January and February 2023. 
+
+Primers: wSSUmCf and wLSUmBr from Schlaeppi et al 2016
+
+The library was sequenced by the NGS Platform in Bern (PB217) in March 2024 with Pacbio REVIO.
+
+OTU library was prepared by Jean-Claude Walser in March 2024.
+
+For now, remove control samples from the physeq object but it would be nice to analyze them at some point (check what Saksia did or what I did with Ines's data)
+
+# OTU table
+
+```{r}
+
+
+#import OTU table
+otufile      <- "../data/mycorrhiza_data/p1089_run240327_ITS_ZOTU_c97_Count_UNITEallEuk.txt"
+
+physeq <- import_qiime(otufilename = otufile, verbose=FALSE)
+
+
+physeq
+
+(n1 <- sum(otu_table(physeq)))
+
+# to do: tidyverse
+```
+
+The initial OTU table has `r nsamples(physeq)` samples and `r n1` sequences and `r ntaxa(physeq)` otus.
+
+
+
+```{r, eval = FALSE}
+sum(otu_table(physeq))
+
+nsamples(physeq)
+
+sum(otu_table(physeq))/nsamples(physeq)
+
+number_sequences_perSample <-sample_sums(physeq)
+
+mean(number_sequences_perSample)
+
+sd(number_sequences_perSample)
+
+
+# calculate mean and sd
+
+```
+
+
+
+
+
+```{r, echo=FALSE}
+
+
+
+# intersect(sample_names(physeq), rownames(sample_table))
+# setdiff(sample_names(physeq), rownames(sample_table))
+# setdiff(rownames(sample_table), sample_names(physeq) )
+
+
+
+
+sample_data(physeq)  <- sample_table
+
+
+```
+
+
+
+
+
+\newpage
+
+
+```{r}
+# remove OTUs which absent in this field experiment and singletons
+
+flist    <- filterfun(kOverA(1, 2)) # k samples with more than A reads
+
+
+physeq <- filter_taxa(physeq, flist, TRUE)
+# https://github.com/joey711/phyloseq/issues/671
+
+
+physeq
+
+n3 <-sum(otu_table(physeq))
+
+```
+
+After removing the singletons, the OTU table has `r nsamples(physeq)` samples and `r n3` sequences, which represents `r round(n3/n1*100,2)` \% sequences of the OTU table.
+
+Mean number of sequences per sample is `r round(n3/nsamples(physeq),2)`.
+
+
+
+
+\newpage
+
+
+## transform data
+
+```{r, echo=TRUE}
+
+physeq_norm<-  transform_sample_counts(physeq, function(x) x / sum(x) )
+
+
+
+```
+
+
+# Stacked barplot at the phylum level
+
+
+```{r, warning= FALSE}
+
+
+# aggregate the OTUs with same Phylum names
+dat_merge <- tax_glom(physeq = physeq_norm, 
+                      "Phylum", NArm = FALSE) 
+#colSums(otu_table(dat_merge))
+
+molten_dat_phylum_merge <- psmelt(dat_merge)
+
+```
+
+```{r}
+
+molten_dat_phylum_merge<- molten_dat_phylum_merge %>%
+  mutate("Taxonomy" = case_when(Abundance >= 0.02 ~ Phylum,
+                             Abundance < 0.02 ~ "less than 2%")) %>% 
+  mutate(Taxonomy = replace_na(Taxonomy,"not assigned"))
+
+```
+
+
+```{r}
+### Defining  colors by phylum
+
+# display.brewer.pal(8, name = "Set2")
+# brewer.pal(8, name = "Set2")
+levels(as.factor(molten_dat_phylum_merge$Taxonomy))
+
+plotColorBarplot_ITS=c(
+  "Anthophyta" =  "#8DD3C7",
+    "Ascomycota"="#FC8D62",
+    "Basidiomycota"= "#8DA0CB",
+    "Chlorophyta" = "#A6D854" ,
+        "Ciliophora" = "#E5C494" ,
+        "Oomycota" = "#FFD92F",
+    "Glomeromycota"="#E78AC3",
+    "less than 2%"="grey0",
+    "not assigned" = "grey90")
+
+```
+
+```{r}
+
+
+p_phyla <- ggplot(molten_dat_phylum_merge, 
+                  aes(x = Sample_Name, 
+                             y = Abundance,
+                             fill = Taxonomy)) + 
+  geom_bar(stat = "identity", position = "stack")+
+  facet_wrap(~Sample_Type+Sample_Specification, scales = "free", nrow = 2)+
+   scale_fill_manual(values = plotColorBarplot_ITS)+
+  labs( y = "relative abundance (%)", 
+        x = NULL)+
+  my_theme+
+  theme(legend.position="bottom")+
+  theme(axis.text.x = element_text(size=5, angle = 90, vjust = 0.5, hjust=1),
+        axis.text.y = element_blank())
+  
+  
+
+p_phyla
+
+if(makeFig == TRUE) ggsave("../final_figures/AMF_stacked_barplot.png",
+       p_phyla + theme_main, 
+       width = 16.5, 
+       height = 12, 
+       units = "cm")
+
+```
+
+## some values for the paper
+
+```{r}
+
+table_phylum <-molten_dat_phylum_merge %>% group_by(Sample_Specification, Sample_Type,
+                                     Taxonomy) %>%
+  summarise(mean_abundance = 100*mean(Abundance, na.rm = TRUE))
+
+table_phylum %>% filter(Sample_Type=="Root")
+
+table_phylum %>% filter(Sample_Type=="Soil")
+
+```
+
+\newpage
+
+# Understanding contamination
+
+## species abundance plot
+
+
+```{r}
+
+physeq_root <-  subset_samples(physeq, Sample_Type == "Root") 
+
+top_n <- 10
+
+rank_df <- tibble(
+  OTU = taxa_names(physeq_root),
+  Abundance = taxa_sums(physeq_root)
+) %>%
+  left_join(
+    as.data.frame(tax_table(physeq_root)) %>%
+      rownames_to_column("OTU") %>%
+      dplyr::select(OTU, Phylum, Genus),
+    by = "OTU"
+  ) %>%
+  arrange(desc(Abundance)) %>%
+  slice_head(n = top_n) %>%
+  mutate(
+    Rank = row_number(),
+    Genus = as.character(Genus),
+    Label = case_when(
+      is.na(Genus) | Genus == "" ~ "Unclassified",
+      TRUE ~ Genus
+    )
+  )
+
+rank_df <- rank_df %>%
+  mutate(
+    Label = case_when(
+      is.na(Genus) | Genus == "" ~
+        paste0("'Unclassified (", OTU, ")'"),
+      
+      TRUE ~
+        paste0("italic('", Genus, "')~'(", OTU, ")'")
+    )
+  )
+
+
+```
+
+```{r}
+library(ggrepel)
+
+# Total abundance of top OTU
+
+
+abundance <- ggplot(rank_df, aes(x = Rank, 
+                    y = Abundance, 
+                    col = Phylum)) +
+  #geom_line(linewidth = 0.7) +
+  geom_point(size = 2) +
+  geom_text_repel(
+    aes(label = Label),
+      parse = TRUE,
+  max.overlaps = Inf,
+  show.legend = FALSE
+  ) +
+     scale_colour_manual(values = plotColorBarplot_ITS)+
+  scale_y_log10() +
+  scale_x_continuous(breaks = seq_len(top_n)) +
+  labs(
+    x = "OTU rank",
+    y = "Total abundance",
+    title = paste("Top", top_n, "most abundant OTUs")
+  ) +
+  my_theme+
+     theme(legend.position = "bottom")
+
+
+abundance
+
+
+```
+
+
+Blasting sequence of ZOTU2740, we find that it matches Salix alba.
+
+\newpage
+
+## plot OTU ZOTU2740
+
+```{r}
+physeq_root_norm <-  subset_samples(physeq_norm, Sample_Type == "Root") 
+
+otu_to_plot <- "ZOTU2740"
+
+
+# Extract the selected OTU
+df_otu <- psmelt(
+  prune_taxa(otu_to_plot, physeq_root_norm)
+)
+
+
+df_otu <- df_otu %>% mutate(
+  Abundance = 100*Abundance
+)
+
+# re-order levels
+df_otu <-  df_otu %>%
+  mutate( Sample_Category_Lab = factor(Sample_Category_Lab, levels = c("Tree", "At_Tree","1_Row", "2_Row",  "No_Tree")))
+
+# Plot abundance by sample type
+plot_ZOTU2740 <- ggplot(df_otu, 
+                        aes(x = Sample_Category_Lab, 
+                   y = Abundance,
+                   col = Sample_Specification)) +
+ geom_text_repel(aes(label = Sample_Name),
+            show.legend = FALSE) +
+  # invisible layer just for the legend
+  geom_point(
+  aes(color = Sample_Specification),
+  alpha = 0,
+  show.legend = TRUE
+) +
+guides(
+  color = guide_legend(
+    override.aes = list(alpha = 1, size = 3)
+  )
+)+
+  labs(
+    x = "Sample type",
+    y = "Relative abundance (%)",
+    title = otu_to_plot
+  ) +
+       scale_colour_manual(values = color_otu)+
+
+  my_theme+
+  labs(color = "species")+
+  theme(legend.position = "bottom")
+  
+
+plot_ZOTU2740
+
+
+
+
+```
+
+
+```{r}
+df_otu %>% filter(Sample_Category_Lab=="Tree") %>% summarise(min(Abundance))
+
+df_otu %>% filter(Sample_Category_Lab=="Tree") %>% summarise(max(Abundance))
+```
+
+## plot OTU ZOTU2740
+
+```{r}
+otu_to_plot <- "ZOTU2416"
+
+
+# Extract the selected OTU
+df_otu <- psmelt(
+  prune_taxa(otu_to_plot, physeq_root)
+)
+
+
+df_otu <- df_otu %>% mutate(
+  Abundance = 100*Abundance
+)
+
+# re-order levels
+df_otu <-  df_otu %>%
+  mutate( Sample_Category_Lab = factor(Sample_Category_Lab, levels = c("Tree", "At_Tree","1_Row", "2_Row",  "No_Tree")))
+
+# Plot abundance by sample type
+plot_ZOTU2416 <- ggplot(df_otu, 
+                        aes(x = Sample_Category_Lab, 
+                   y = Abundance,
+                   col = Sample_Specification)) +
+ geom_text(aes(label = Sample_Name),
+            show.legend = FALSE,
+  position = position_jitter(width = 0.15, 
+                             height = 0),
+  hjust = -0.1,
+  size = 3,
+  check_overlap = TRUE) +
+  # invisible layer just for the legend
+  geom_point(
+  aes(color = Sample_Specification),
+  alpha = 0,
+  show.legend = TRUE
+) +
+guides(
+  color = guide_legend(
+    override.aes = list(alpha = 1, size = 3)
+  )
+)+
+  labs(
+    x = "Sample type",
+    y = "Relative abundance (%)",
+    title = otu_to_plot
+  ) +
+       scale_colour_manual(values = color_otu)+
+
+  my_theme+
+  labs(color = "species")+
+  theme(legend.position = "bottom")
+  
+
+plot_ZOTU2416
+
+
+
+
+```
+
+## final figure with plot_grid
+
+```{r}
+library(cowplot) # plot_grid
+
+contamination <- plot_grid(
+  abundance + theme_main,
+  plot_ZOTU2740 + theme_main,
+  labels = c("A", "B"),
+  ncol = 1,
+  align = "v",
+  axis = "lr",
+  label_size = 12
+)
+
+contamination
+
+if(makeFig == TRUE) ggsave(
+  "../final_figures/contamination.png",
+  contamination,
+  width = 16,
+  height = 16,
+  units = "cm",
+  dpi = 600
+)
+
+```
+
+# remove Anthophyta and 
+
+Here we decide to keep only those sequences which are  Fungi as Kindom.
+
+
+```{r}
+physeq <- subset_taxa(
+  physeq,
+  Kingdom == "Fungi"
+)
+```
+
+# number of sequences per sample
+
+
+```{r, number_sequences_perSample}
+
+
+
+number_sequences_perSample <-sample_sums(physeq)
+
+nb_sequences_samples<- cbind("number_sequences_perSample" = number_sequences_perSample, sample_data(physeq))
+
+```
+
+
+
+
+```{r, warning = FALSE, message = FALSE}
+
+pp<- ggplot(dat = nb_sequences_samples, 
+       aes(x = Sample_Type,
+           y = number_sequences_perSample))+
+  #geom_boxplot()
+        geom_violin()+
+  geom_line(aes(group = sample_numer))+
+  geom_dotplot(aes(fill = Sample_Type),
+               binaxis = "y", 
+               stackdir = "center")+
+  labs(y = "number of sequences per sample")+
+  my_theme+
+  theme(legend.position = "none")
+  
+
+pp
+
+if(makeFig == TRUE)
+ggsave("../figures/Vitiforst_AMF_sequences_persample_management.png", pp+ theme_presentation,
+  width = 16, height = 12, units = "cm")
+
+
+```
+
+### is there an effect of habitat?
+
+```{r}
+# m1 <- lm(number_sequences_perSample ~ Sample_Type, data = nb_sequences_samples)
+# 
+# anova(m1)
+# 
+# kruskal.test(number_sequences_perSample ~ habitat, data = nb_sequences_samples)
+
+## use location ID (because they are paired samples)
+
+m2 <-summary(aov(number_sequences_perSample ~ as.factor(Sample_Type) + 
+              Error (as.factor(sample_numer)), 
+         data =   nb_sequences_samples))
+
+m2
+
+```
+
+There is no evidence for an effect of habitat type, so not need to rarefy the data.
+
+## rarefaction plot
+
+```{r prepare_rarefaction_plot, include=FALSE}
+
+for_vegan <-t(as.data.frame(otu_table(physeq, 
+                                                 taxa_are_rows =TRUE)))
+
+# default plot is all in black, with black lines for the number of samples
+rarefaction_all <- rarecurve(for_vegan, 
+                                step = 1000, 
+                                sample = 10000, 
+                                xlab="number of sequences",
+                                ylab="number of OTUs",label=FALSE)
+
+```
+
+
+```{r}
+plot_data <- rarefaction_all %>% 
+  purrr::map(~ tibble(
+    y = as.vector(.x),
+    x = unname(attr(.x, "Subsample")),
+    steps = names(.x))) %>%
+  tibble(data = ., sample = seq_along(.)) %>%
+  unnest(data)
+
+stopifnot(identical(sort(unique(plot_data$sample)), 1:NROW(sample_data(physeq))))
+```
+
+
+```{r, eval = TRUE}
+min_number <-min(sample_sums(physeq))
+
+## color by habitat
+plot_data$color <- sample_data(physeq)$habitat_species [plot_data$sample]
+
+
+pp <- ggplot(plot_data) +
+  geom_line(aes(x , y, color = color, 
+                group = sample)) +
+  geom_vline(xintercept = min_number, 
+             color = "darkgrey") +
+  scale_color_manual(values = color_plot)+
+  labs(x = "number of sequences", 
+       y = "number of OTUs", 
+       color = NULL) +
+  theme_bw() +
+  theme(legend.position = "top")
+
+print(pp)
+
+
+
+
+if(makeFig == TRUE) ggsave("../final_figures/AMF_rarefaction.png",
+       pp + theme_main, 
+       width = 17, 
+       height = 8.5, 
+       units = "cm")
+
+
+```
+
+
+
+
+Vertical line shows the field with the lowest number of sequences (`r min(colSums(otu_table(physeq)))`).
+
+As expected, the soil samples are more diverse than the root samples. The root selects a subset of microbes which can establish in the roots. Or the microbes living inside the roots are specialized for this special environment.
+
+\newpage
+
+
+# Calculating alpha diversity indices 
+
+but only use them to describe the rarefaction plot
+
+
+```{r, echo= TRUE}
+
+richness <- specnumber(otu_table(physeq), MARGIN = 2)
+
+# Jost Diversity
+shannon <- exp(diversity(otu_table(physeq), MARGIN = 2))
+
+# Hill's ratio  also called Sheldon's evenness
+evenness <- shannon/richness
+
+number_sequences_perSample <-sample_sums(physeq)
+
+
+```
+
+```{r}
+## to do: tidyverse
+diversity_physeq<-cbind(richness, shannon, evenness, number_sequences_perSample, sample_data(physeq))
+
+#levels(as.factor(diversity_physeq$Sample_Category_Lab))
+
+# re-order levels
+diversity_physeq <-  diversity_physeq %>%
+  mutate( Sample_Category_Lab = factor(Sample_Category_Lab, levels = c("Tree", "At_Tree","1_Row", "2_Row",  "No_Tree")))
+                                              
+
+          
+```
+
+## some values for the paper
+
+```{r}
+diversity_physeq %>% group_by(habitat_species,
+                                     ) %>%
+  summarise(min_richness = min(richness, na.rm = TRUE), max_richness = max(richness, na.rm = TRUE))
+
+```
+
+
+```{r}
+## REVISION
+for_vegan <- as(otu_table(physeq), "matrix")
+
+for_vegan <- t(for_vegan)          # vegan wants samples as rows
+
+rich <- data.frame(sample_data(physeq),
+                   richness_rare = vegan::rarefy(for_vegan, sample = 8219),   # expected richness at 8,219
+                   richness_obs  = estimate_richness(physeq, measures = "Observed")$Observed,
+                   depth         = sample_sums(physeq))
+
+rich %>% 
+  group_by(habitat_species) %>%
+  summarise(min_richness_rare = 
+              min(richness_rare, na.rm = TRUE), 
+            max_richness_rare = 
+              max(richness_rare, na.rm = TRUE))
+
+rich %>% 
+  group_by(habitat_species) %>%
+  summarise(min_richness_obs = 
+              min(richness_obs, na.rm = TRUE), 
+            max_richness_obs = max(richness_obs, na.rm = TRUE))
+
+```
+
+\newpage
+
+
+# Beta diversity
+
+
+## PCoA all
+
+
+```{r PCoA_all,eval = TRUE, fig.height = 5}
+
+physeq_PCoA <- ordinate(physeq_norm, "PCoA", distance="bray", binary=FALSE)
+
+# for the PCoA plots, nicer to use Sample_ID because they include site names
+
+ 
+ p22 <- plot_ordination(physeq_norm,
+                       physeq_PCoA,axes=c(1,2),
+                        color="habitat_species", 
+                       #shape="habitat_species",
+                       label="Sample_Name")+
+   stat_ellipse(geom = "polygon", type="norm", 
+                alpha=0.4, aes(fill=habitat_species))+
+   scale_fill_manual(values = color_plot)+ 
+   scale_color_manual(values = color_plot)+
+  labs(title= "AMF community", fill = "Habitat and species")+
+  guides(color = "none", fill = guide_legend(nrow = 2))+
+   my_theme+
+     theme(legend.position = "bottom")
+
+
+
+
+
+ p22
+ 
+ 
+ if(makeFig == TRUE)
+  ggsave("../final_figures/AMF_PCoA_all.png", 
+         p22 + theme_main, 
+         width = 17, 
+       height = 17, 
+       units = "cm")
+
+
+
+```
+
+\newpage
+
+
+# Beta diversity for each habitat
+
+```{r}
+physeq_root  <- subset_samples(physeq_norm, Sample_Type == "Root")
+
+physeq_soil  <- subset_samples(physeq_norm, Sample_Type == "Soil")
+```
+
+
+## PERMANOVA root
+
+```{r, echo =TRUE}
+
+env_data <- data.frame(sample_data(physeq_root))
+
+otu <- vegdist(t(otu_table(physeq_root, taxa_are_rows = FALSE)))
+
+
+
+```
+
+```{r, eval = FALSE}
+
+# Vine vs Salix
+adonis2(otu ~ Sample_Specification, data =  env_data)
+
+# position in the vineyard
+adonis2(otu ~ Slope_Position, data =  env_data)
+
+# position relative to the tree
+adonis2(otu ~ Sample_Category_Lab, data =  env_data)
+
+# row in the vineyard
+adonis2(otu ~ location, data =  env_data)
+
+adonis2(otu ~ Sample_Specification*Slope_Position, data =  env_data, by = "terms")
+
+```
+
+```{r}
+adonis2(otu ~ Slope_Position*Sample_Specification, data =  env_data, by = "terms")
+
+```
+
+\newpage
+ 
+## PCoA root
+
+
+```{r PCoA_root,eval = TRUE, fig.height = 5}
+
+physeq_PCoA <- ordinate(physeq_root, "PCoA", distance="bray", binary=FALSE)
+
+# for the PCoA plots, nicer to use Sample_ID because they include site names
+p22 <- plot_ordination(physeq_root,
+                       physeq_PCoA,axes=c(1,2),
+                        color="Sample_Specification", 
+                       #shape="Slope_Position",
+                       label="Sample_Name")+
+  labs(title= "only roots")+
+  my_theme+
+    theme(legend.position="bottom")
+
+
+ p22
+ 
+ 
+if(makeFig == TRUE)
+  ggsave("../figures/Vitiforst_AMF_PCoA_root.png", 
+         p22 + theme_presentation, 
+         width = 18, 
+       height = 18, 
+       units = "cm")
+
+```
+
+
+R12, R16, R02, R07, R27, R01, R07, R21, R10 are clustering together with Salix samples. These samples were contaminated with Salix roots.
+
+
+\newpage
+
+
+
+## PERMANOVA soil
+
+```{r, echo =TRUE}
+
+env_data <- data.frame(sample_data(physeq_soil))
+
+otu <- vegdist(t(otu_table(physeq_soil, taxa_are_rows = FALSE)))
+
+
+```
+
+```{r, eval = TRUE}
+
+
+
+# position in the vineyard
+adonis2(otu ~ Slope_Position, data =  env_data)
+
+# position relative to the tree
+adonis2(otu ~ Sample_Category_Lab, data =  env_data)
+
+
+```
+
+```{r}
+adonis2(otu ~ Slope_Position*Sample_Category_Lab, data =  env_data,by = "terms" )
+
+
+```
+
+\newpage
+
+## PCoA Soil
+
+two ordinations of the soil data
+
+
+```{r PCoA_soil,eval = TRUE, fig.height = 5}
+
+physeq_PCoA <- ordinate(physeq_soil, "PCoA", distance="bray", binary=FALSE)
+
+# for the PCoA plots, nicer to use Sample_Name 
+soil_tree <- plot_ordination(physeq_soil,
+                       physeq_PCoA,axes=c(1,2),
+                        color="Sample_Category_Lab", 
+                       #shape="Slope_Position",
+                       label="Sample_Name")+
+  my_theme+
+  labs(color = NULL)+
+ guides(color = guide_legend(nrow = 2))+  theme(legend.position="bottom")
+
+
+ soil_tree
+ 
+
+```
+
+
+
+```{r PCoA_ellipse,eval = TRUE, fig.height = 5}
+
+
+# for the PCoA plots, nicer to use Sample_ID because they include site names
+soil_slope <- plot_ordination(physeq_soil,
+                       physeq_PCoA,axes=c(1,2),
+                        color="Slope_Position", 
+                       #shape="location",
+                       label="Sample_Name")+
+  stat_ellipse(geom = "polygon", 
+                type="norm", 
+                alpha=0.4, 
+                aes(fill=Slope_Position))+
+   scale_fill_manual(values = color_slope)+
+   scale_color_manual(values = color_slope)+
+  my_theme+
+  labs(fill = NULL)+
+  guides(color = "none")+
+  guides(fill = guide_legend(nrow = 2))+  
+  theme(legend.position="bottom")
+
+ 
+ 
+ soil_slope
+ 
+ 
+
+```
+
+
+
+## final figure with plot_grid
+
+```{r}
+
+ordination_soil <- plot_grid(
+  soil_tree + theme_main,
+  soil_slope + theme_main,
+  labels = c("A", "B"),
+  ncol = 2,
+  align = "v",
+  axis = "lr",
+  label_size = 12
+)
+
+ordination_soil
+
+if(makeFig == TRUE) ggsave(
+  "../final_figures/PCoA_soil.png",
+  ordination_soil,
+  width = 17.5,
+  height = 8,
+  units = "cm",
+  dpi = 600
+)
+
+```
+
+\newpage
+
+
+
+
+
+## Done
+
+- add ordination of all the samples to see if we have habitat clustering
+
+on the ordination of the root samples, there appears to be 3 groups of samples:
+
+- the Salix samples + 4 Vitis samples in the bottom right (R26, R11, R7 and R1). 
+- some of the mid-section samples at the top
+
+- all the other samples at the bottom left
+
+It is not clear what is driving the clustering of the root or the soil samples!
+
+Check also Saskia's thesis. Which root samples were contaminated by Salix DNA?
+From Saskia's thesis: " a contamination with S. alba sequences occurring in eight grapevine root samples" and from the Supplementary Figure 15: R12, R27, R07
+
+
+- check the controls: do some plots (barplot, rarefaction) only for the control samples to check what is in there
+
+-  make some tables with the meta data => how many samples per experimental variables?
+
+![map of the field](../images/Picture1.png)

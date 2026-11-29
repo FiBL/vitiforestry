@@ -1,0 +1,1121 @@
+---
+title: "Vitiforst Berry"
+author: "Natacha Bodenhausen"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 2
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+library(tidyverse)
+library(lme4) # fitting linear mixed models
+library(emmeans)
+library(nlme)
+library(lmerTest)
+library(cowplot) # plot_grid
+
+library(patchwork) # to combine plots
+
+library(multcomp) # for cld compact letter disply
+
+
+my_theme <- theme_bw() + # classic dark on light ggplot2
+  theme(panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank())
+
+makeFig <- TRUE
+
+theme_presentation <-theme(text = element_text(size = 20))
+
+theme_main <-theme(text = element_text(size = 10))
+
+my_cols <- c(
+  "Sun"     = "#FDB813",  # golden yellow
+  "Tree"    = "#228B22",  # forest green
+  "Shade"   = "#5F7F9A",  # blue-gray
+  "Control" = "#F4A261"   # warm apricot
+)
+
+```
+
+\newpage
+
+# reading berry data 
+
+
+```{r, echo = TRUE}
+berry_2023 <- read_csv("../data/berry_data/A_Vitiforst_Salix_Berry_2023.csv", col_types = "fffff")
+
+
+```
+
+
+```{r, echo = TRUE}
+berry_2024 <- read_csv("../data/berry_data/A_Vitiforst_Salix_Berry_2024.csv", col_types = "fffff")
+
+berry_2024 <- berry_2024 %>%
+  dplyr::filter(!is.na(berry_weight))
+
+```
+
+```{r, eval = FALSE}
+explanatory <- berry_2023[,1:4]
+
+explanatory<- drop_na(explanatory)
+
+explanatory %>% unique %>% group_by(Salix, Tree_number, Tree_position) %>% count()
+```
+
+The response variables are `r colnames(berry_2023[,6:20])`.
+
+For each response variables, there are up 8 replicates which are described by the variables: 
+
+1. `Salix` which is the row in the vineyard where the trees are present (there are two rows of trees)
+
+2. `Tree_number` which tree from the top of the vineyard
+
+3. `Tree_position`, which can be `up`, `mid` and `down` and refer approximately to the position of the tree in the vineyards.
+
+All three variables are concatenated into a new variable `ID` to be used for mixed effect models (32 levels).
+
+
+`Measurement_position` is the main explanatory variable: **what is the effect of the tree on  berry parameters?**
+
+There are four levels: A which will be recoded as "sun", B for "tree", C for "shade", and D for"control" (Figure 1). 
+
+
+We hypothesize that samples in the shade or close to the tree will have higher berry weight compared to the other points because they are less stressed.
+
+There are 8 repplicates in 2024 and only 5 replicates in 2025.
+
+```{r fig-sampling-point, echo=FALSE, fig.cap="Sampling point", out.width="75%", fig.align="center"}
+knitr::include_graphics("../images/physiology_v2.png")
+```
+
+
+
+
+```{r prepare_data_2023, warning=FALSE}
+
+
+# new grouping variables for mixed effect models
+berry_2023 <- berry_2023%>%
+  mutate( ID = paste0(Tree_number, 
+                                 "_",
+                             Tree_position,
+                             "_",
+                             Salix))
+
+
+berry_2023$Date <- as.Date(berry_2023$Date, format = "%d.%m.%Y")
+
+
+## all explantory variables should be factor
+berry_2023 <- berry_2023 %>%
+mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "ID"), as.factor))
+
+# change names of levels
+
+berry_2023$Measurement_position <- recode(berry_2023$Measurement_position,
+  "A" = "Sun",
+  "B" = "Tree",
+  "C" = "Shade",
+  "D" = "Control"
+)
+
+# set control as the reference level
+berry_2023 <- berry_2023 %>%
+  mutate(Measurement_position = relevel(factor(Measurement_position), ref = "Control"))
+
+```
+
+
+
+```{r prepare_data_2024, warning=FALSE}
+
+
+# new grouping variables for mixed effect models
+berry_2024 <- berry_2024%>%
+  mutate( ID = paste0(Tree_number, 
+                                 "_",
+                             Tree_position,
+                             "_",
+                             Salix))
+
+
+berry_2024$Date <- as.Date(berry_2024$Date, format = "%d.%m.%Y")
+
+
+## all explantory variables should be factor
+berry_2024 <- berry_2024 %>%
+mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "ID"), as.factor))
+
+# change names of levels
+
+berry_2024$Measurement_position <- recode(berry_2024$Measurement_position,
+  "A" = "Sun",
+  "B" = "Tree",
+  "C" = "Shade",
+  "D" = "Control"
+)
+
+# set control as the reference level
+berry_2024 <- berry_2024 %>%
+  mutate(Measurement_position = relevel(factor(Measurement_position), ref = "Control"))
+
+```
+
+
+
+
+\newpage
+
+# 2023
+
+## 2023 Säure Ratio Weinsäure: Apfelsäure
+
+
+```{r, echo = TRUE}
+
+berry_2023 <- berry_2023 %>% mutate(
+  acid_ratio = Apfelsaure/Weinsaure
+)
+
+
+```
+
+
+
+### mixed effect model with random intercept
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_ratio_2023 <- lmer(
+  acid_ratio ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_ratio_2023)
+```
+
+```{r}
+
+anova_model <- anova(m1_ratio_2023)
+
+F_value <- anova_model["Measurement_position", "F value"]
+p_value <- anova_model["Measurement_position", "Pr(>F)"]
+
+stat_label <- paste0(
+  "F = ", round(F_value, 3),
+  ", P = ", format.pval(p_value, digits = 2, eps = 0.001)
+)
+
+stat_label
+```
+
+
+
+No effect of position in malic-to-tartaric ratio
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_ratio_2023, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+
+```{r, warning= FALSE}
+plot_ratio_2023 <- ggplot(berry_2023,
+                          aes(x = Measurement_position,
+                              y = acid_ratio,
+                              col = Measurement_position,
+                              fill = Measurement_position)) +
+  geom_boxplot(
+               alpha = 0.4,
+               outlier.shape = NA)+
+  #geom_point() +
+  # geom_line(aes(group = ID, col = "grey", alpha = 0.4)) +
+  geom_dotplot(binaxis = "y",
+    stackdir = "center",
+    dotsize = 0.85) +
+    scale_fill_manual(values = my_cols) +
+    scale_color_manual(values = my_cols) +
+
+   my_theme+
+  theme(legend.position="none")+
+  labs(
+    x = NULL,
+    title = "2023",
+    y = "malic-to-tartaric ratio",
+    subtitle = stat_label
+  )
+
+plot_ratio_2023
+
+
+
+
+```
+
+
+\newpage
+
+
+## 2023 °Oechsle
+
+
+Dichte minus 1000 g/cm3 = °Oechsle
+
+```{r, echo = TRUE}
+
+dichte_2023 <- berry_2023 %>% dplyr::select(Salix:Date, Dichte, ID)
+
+dichte_2023 <- dichte_2023 %>% mutate (
+  degree_oechsle = (Dichte-1)*1000)
+
+# You should see 8 rows (blocks) with a 1 in every cell.
+
+table(dichte_2023$ID, dichte_2023$Measurement_position)
+```
+
+### mixed effect model with random intercept
+
+```{r, eval = TRUE}
+
+
+
+m1_oechlse_2023 <- lmer(
+  degree_oechsle ~ Measurement_position +
+    (1 | ID),
+  data = dichte_2023,
+  REML = TRUE
+)
+
+anova(m1_oechlse_2023)
+
+# claude proposes
+anova(m1_oechlse_2023, ddf = "Kenward-Roger")   # gives F with NumDF and DenDF
+```
+
+
+```{r}
+
+anova_model <- anova(m1_oechlse_2023)
+
+F_value <- anova_model["Measurement_position", "F value"]
+p_value <- anova_model["Measurement_position", "Pr(>F)"]
+
+stat_label <- paste0(
+  "F = ", round(F_value, 3),
+  ", P = ", format.pval(p_value, digits = 2, eps = 0.001)
+)
+
+stat_label
+```
+
+
+
+```{r, eval = TRUE}
+
+# Tukey
+
+emm_oechsle <- emmeans(m1_oechlse_2023, ~ Measurement_position)
+
+#emm_oechsle
+
+#pairs(emm_oechsle, adjust = "tukey")
+
+# if letters for the figure
+
+
+cld_oechsle <- cld(
+  emm_oechsle,
+  adjust = "Bonferroni",
+  Letters = letters
+)
+
+#cld_oechsle
+
+#cld_oechsle$.group <- trimws(cld_oechsle$.group)
+cld_oechsle$.group <- gsub("\\s+", "", cld_oechsle$.group)
+# to remove white space
+
+```
+
+
+The Oechlse degree is impacted by the tree (lower in the shade compared to tree).
+
+
+## 2023 °Oechsle some numbers for the paper
+```{r}
+# this is what Linnéa presented
+aggregate(degree_oechsle ~ Measurement_position, data = dichte_2023,
+          FUN = function(x) c(mean = mean(x), sd = sd(x)))
+
+# but it makes more sense to use the estimated marginak means +-SE
+emm_oechsle
+
+# or even better
+
+summary(pairs(emm_oechsle, adjust = "tukey"), infer = c(TRUE, TRUE))
+
+confint(pairs(emm_oechsle, adjust = "tukey"))   # differences with Tukey-adjusted 95% CI
+```
+
+
+```{r, warning= FALSE}
+plot_dichte_2023 <- ggplot(dichte_2023,
+                          aes(x = Measurement_position,
+                              y = degree_oechsle,
+                              col = Measurement_position,
+                          fill = Measurement_position)) +
+  geom_boxplot(alpha = 0.4,
+               outlier.shape = NA)+
+  # geom_point() +
+  # geom_line(aes(group = ID, col = "grey", alpha = 0.4)) +
+  geom_text(
+    data = cld_oechsle,
+    aes(
+      x = Measurement_position,
+      #y = upper.CL + 3,
+      y = 105,
+      label = .group
+    ),
+    inherit.aes = FALSE,
+    color = "black",
+    size = 5
+  ) +
+  geom_dotplot(binaxis = "y",
+    stackdir = "center",
+    dotsize = 0.85) +
+    scale_fill_manual(values = my_cols) +
+    scale_colour_manual(values = my_cols) +
+
+   my_theme+
+  theme(legend.position="none")+
+  labs(
+    x = NULL,
+    title = "2023",
+    y = "Must density (°Oe)",
+    subtitle = stat_label,
+  )
+
+plot_dichte_2023
+
+
+
+
+
+```
+
+
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_deltaC13_2023, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+\newpage
+
+
+## 2023 assimilable nitrogen
+
+according to ChatGPT:
+"In a viticulture/grape-must dataset, this would most likely refer to yeast-assimilable nitrogen (YAN) in the grape must: the nitrogen compounds available to yeast during fermentation, mainly ammonium and assimilable amino acids."
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_Nass_2023 <- lmer(
+  N_assimiable ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_Nass_2023)
+```
+
+
+
+```{r}
+
+anova_model <- anova(m1_Nass_2023)
+
+F_value <- anova_model["Measurement_position", "F value"]
+p_value <- anova_model["Measurement_position", "Pr(>F)"]
+
+stat_label <- paste0(
+  "F = ", round(F_value, 3),
+  ", P = ", format.pval(p_value, digits = 2, eps = 0.001)
+)
+
+stat_label
+```
+
+```{r, eval = TRUE}
+
+# Tukey
+
+emm_Nass <- emmeans(m1_Nass_2023, ~ Measurement_position)
+
+
+pairs(emm_Nass, adjust = "tukey")
+
+# if letters for the figure
+
+
+cld_Nass <- cld(
+  emm_Nass,
+  adjust = "Bonferroni",
+  Letters = letters
+)
+
+
+
+cld_Nass$.group <- gsub("\\s+", "", cld_Nass$.group)
+# to remove white space
+
+```
+
+
+The Nass is impacted by the tree (lower under the tree compared to sun and control).
+
+
+## 2023 NASS some numbers for the paper
+```{r}
+# these are the nunbers that Linnéa presented
+aggregate(N_assimiable ~ Measurement_position, data = berry_2023,
+          FUN = function(x) c(mean = mean(x), sd = sd(x)))
+
+# but it makes more sense to use the estimated marginak means +-SE
+emm_Nass
+
+# or even better
+
+summary(pairs(emm_Nass, adjust = "tukey"), infer = c(TRUE, TRUE))
+
+confint(pairs(emm_Nass, adjust = "tukey"))   # differences with Tukey-adjusted 95% CI
+```
+
+
+
+
+```{r, warning= FALSE}
+plot_Nass_2023 <- ggplot(berry_2023,
+                          aes(x = Measurement_position,
+                              y = N_assimiable,
+                              col = Measurement_position,
+                         fill = Measurement_position)) +
+  geom_boxplot(alpha = 0.4,
+               outlier.shape = NA)+
+  #geom_point() +
+  # geom_line(aes(group = ID, col = "grey", alpha = 0.4)) +
+  geom_text(
+    data = cld_Nass,
+    aes(
+      x = Measurement_position,
+      #y = upper.CL + 3,
+      y = 200,
+      label = .group
+    ),
+    inherit.aes = FALSE,
+    color = "black",
+    size = 5
+  ) +
+  geom_dotplot(binaxis = "y",
+    stackdir = "center",
+    dotsize = 0.85) +
+    scale_colour_manual(values = my_cols) +
+    scale_fill_manual(values = my_cols) +
+
+   my_theme+
+  theme(legend.position="none")+
+  labs(
+    x = NULL,
+    title = "2023",
+    y = "Yeast-assimilable nitrogen (mg N/L)",
+    subtitle = stat_label,
+  )
+
+plot_Nass_2023
+
+
+
+
+```
+
+
+
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_Nass, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+
+
+```{r, echo = TRUE}
+berry_2023 %>% 
+  summarise(mean_ratio = mean(acid_ratio))
+
+dichte_2023 %>% 
+  group_by(Measurement_position) %>%
+  summarise(mean_density = mean(degree_oechsle),
+            sd_density = sd(degree_oechsle))
+
+
+berry_2023 %>% 
+  group_by(Measurement_position) %>%
+  summarise(mean_Nass = mean(N_assimiable),
+            sd_Nass = sd(N_assimiable))
+
+
+
+```
+
+\newpage
+
+
+
+# 2024
+
+## 2024 Säure Ratio Weinsäure: Apfelsäure
+
+
+```{r, echo = TRUE}
+
+berry_2024 <- berry_2024 %>% mutate(
+  acid_ratio = Apfelsaure/Weinsaure
+)
+
+
+```
+
+
+
+### mixed effect model with random intercept
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_ratio_2024 <- lmer(
+  acid_ratio ~ Measurement_position +
+    (1 | ID),
+  data = berry_2024,
+  REML = TRUE
+)
+
+anova(m1_ratio_2024)
+```
+
+```{r}
+
+anova_model <- anova(m1_ratio_2024)
+
+F_value <- anova_model["Measurement_position", "F value"]
+p_value <- anova_model["Measurement_position", "Pr(>F)"]
+
+stat_label <- paste0(
+  "F = ", round(F_value, 3),
+  ", P = ", format.pval(p_value, digits = 2, eps = 0.001)
+)
+
+stat_label
+```
+
+
+
+No effect of position in malic-to-tartaric ratio
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_ratio_2024, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+
+```{r, warning= FALSE}
+plot_ratio_2024 <- ggplot(berry_2024,
+                          aes(x = Measurement_position,
+                              y = acid_ratio,
+                              col = Measurement_position,
+                              fill = Measurement_position)) +
+  geom_boxplot(
+               alpha = 0.4,
+               outlier.shape = NA)+
+  #geom_point() +
+  # geom_line(aes(group = ID, col = "grey", alpha = 0.4)) +
+  geom_dotplot(binaxis = "y",
+    stackdir = "center",
+    dotsize = 0.85) +
+    scale_fill_manual(values = my_cols) +
+    scale_color_manual(values = my_cols) +
+
+   my_theme+
+  theme(legend.position="none")+
+  labs(
+    x = NULL,
+    title = "2024",
+    y = "malic-to-tartaric ratio",
+    subtitle = stat_label
+  )
+
+plot_ratio_2024
+
+
+```
+
+
+\newpage
+
+
+## 2024 °Oechsle
+
+
+Dichte minus 1000 g/cm3 = °Oechsle
+
+```{r, echo = TRUE}
+
+dichte_2024 <- berry_2024 %>% dplyr::select(Salix:Date, Dichte, ID)
+
+dichte_2024 <- dichte_2024 %>% mutate (
+  degree_oechsle = (Dichte-1)*1000)
+
+
+
+```
+
+### mixed effect model with random intercept
+
+```{r, eval = TRUE}
+
+
+
+m1_oechlse_2024 <- lmer(
+  degree_oechsle ~ Measurement_position +
+    (1 | ID),
+  data = dichte_2024,
+  REML = TRUE
+)
+
+anova(m1_oechlse_2024)
+```
+
+
+```{r}
+
+anova_model <- anova(m1_oechlse_2024)
+
+F_value <- anova_model["Measurement_position", "F value"]
+p_value <- anova_model["Measurement_position", "Pr(>F)"]
+
+stat_label <- paste0(
+  "F = ", round(F_value, 3),
+  ", P = ", format.pval(p_value, digits = 2, eps = 0.001)
+)
+
+stat_label
+```
+
+
+In 2024, the Oechlse degree is *not* impacted by the tree (lower in the shade compared to tree).
+
+
+```{r, warning= FALSE}
+plot_dichte_2024 <- ggplot(dichte_2024,
+                          aes(x = Measurement_position,
+                              y = degree_oechsle,
+                              col = Measurement_position,
+                          fill = Measurement_position)) +
+  geom_boxplot(alpha = 0.4,
+               outlier.shape = NA)+
+  # geom_point() +
+  # geom_line(aes(group = ID, col = "grey", alpha = 0.4)) +
+  geom_dotplot(binaxis = "y",
+    stackdir = "center",
+    dotsize = 0.85) +
+    scale_fill_manual(values = my_cols) +
+    scale_colour_manual(values = my_cols) +
+
+   my_theme+
+  theme(legend.position="none")+
+  labs(
+    x = NULL,
+    title = "2024",
+    y = "Must density (°Oe)",
+    subtitle = stat_label,
+  )
+
+plot_dichte_2024
+
+
+
+
+
+```
+
+
+## 2024 assimilable nitrogen
+
+according to ChatGPT:
+"In a viticulture/grape-must dataset, this would most likely refer to yeast-assimilable nitrogen (YAN) in the grape must: the nitrogen compounds available to yeast during fermentation, mainly ammonium and assimilable amino acids."
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_Nass_2024 <- lmer(
+  N_assimiable ~ Measurement_position +
+    (1 | ID),
+  data = berry_2024,
+  REML = TRUE
+)
+
+anova(m1_Nass_2024)
+```
+
+
+
+```{r}
+
+anova_model <- anova(m1_Nass_2024)
+
+F_value <- anova_model["Measurement_position", "F value"]
+p_value <- anova_model["Measurement_position", "Pr(>F)"]
+
+stat_label <- paste0(
+  "F = ", round(F_value, 3),
+  ", P = ", format.pval(p_value, digits = 2, eps = 0.001)
+)
+
+stat_label
+```
+
+In 2024, the Nass is *not* impacted by the tree (lower under the tree compared to sun and control).
+
+
+```{r, warning= FALSE}
+plot_Nass_2024 <- ggplot(berry_2024,
+                          aes(x = Measurement_position,
+                              y = N_assimiable,
+                              col = Measurement_position,
+                         fill = Measurement_position)) +
+  geom_boxplot(alpha = 0.4,
+               outlier.shape = NA)+
+  #geom_point() +
+  # geom_line(aes(group = ID, col = "grey", alpha = 0.4)) +
+  geom_dotplot(binaxis = "y",
+    stackdir = "center",
+    dotsize = 0.85) +
+    scale_colour_manual(values = my_cols) +
+    scale_fill_manual(values = my_cols) +
+
+   my_theme+
+  theme(legend.position="none")+
+  labs(
+    x = NULL,
+    title = "2024",
+    y = "Yeast-assimilable nitrogen (mg N/L)",
+    subtitle = stat_label,
+  )
+
+plot_Nass_2024
+
+
+
+
+
+```
+
+
+
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_Nass, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+
+## 2024 some numbers for the paper
+
+```{r, echo  = TRUE}
+berry_2024 %>% 
+  group_by(Measurement_position) %>%
+  summarise(mean_ratio = mean(acid_ratio))
+
+
+
+```
+
+# final figure
+
+```{r}
+six_plots <-plot_grid(plot_ratio_2023+theme_main ,
+                      plot_ratio_2024 + theme_main, 
+                      plot_dichte_2023 + theme_main,
+                      plot_dichte_2024 + theme_main,
+                      plot_Nass_2023 +theme_main,
+                      plot_Nass_2024 + theme_main,
+                      
+                         labels = c('A', 'B',
+                                    'C', 'D',
+                                    'E', 'F'),
+                      nrow = 3,
+                      label_size = 12)
+
+#print(two_stacked)
+
+if(makeFig == TRUE) ggsave("../final_figures/Berries.png",
+                           six_plots,
+                           width = 17, 
+                           height = 22, 
+                           units = "cm")
+
+```
+
+
+\newpage
+
+# 2023 mentionned in the text but no figures
+
+
+\newpage
+
+## 2023 Delta C13
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_deltaC13_2023 <- lmer(
+  Delta_C13 ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_deltaC13_2023)
+```
+
+
+
+No effect of positon in  delta C13
+
+
+
+## 2023 Berry weight
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_weight_2023 <- lmer(
+  berry_weight ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_weight_2023)
+```
+
+
+
+Slight effect of position on berry weight
+
+## 2023 Glucose_Fructose
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_Glucose_Fructose <- lmer(
+  Glucose_Fructose ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_Glucose_Fructose)
+```
+
+
+
+## 2023 Potassium
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_potassium <- lmer(
+  Kalium ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_potassium)
+```
+
+
+## 2023 pH
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_pH <- lmer(
+  pH ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_pH)
+```
+
+
+
+## 2023 N_Ammonium
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_ammonium <- lmer(
+  N_Ammonium ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_ammonium)
+```
+
+## 2023 N_Amine
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+N_Amine <- lmer(
+  N_Amine ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(N_Amine)
+```
+
+## 2023 Gesamtsäure_WS
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_total_acid <- lmer(
+  Gesamtsäure_WS ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_total_acid)
+```
+
+
+
+## 2023 H2SO4
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_H2SO4 <- lmer(
+  Gesamtsaure_H2SO4 ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_H2SO4)
+```
+
+## 2023 tartaric acid
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_tartaric <- lmer(
+  Weinsaure ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_tartaric)
+```
+
+
+## 2023 malic acid
+
+
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_malic <- lmer(
+  Apfelsaure ~ Measurement_position +
+    (1 | ID),
+  data = berry_2023,
+  REML = TRUE
+)
+
+anova(m1_malic)
+```
+

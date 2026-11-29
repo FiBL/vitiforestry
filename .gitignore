@@ -28,8 +28,14 @@ vignettes/*.pdf
 # produced pdf
 scripts/*.pdf
 
-# produced pdf
+# produced png
 figures/*.png
+
+# produced csv
+results/*.csv
+
+# manuscript
+manuscript/*.docx
 
 
 # OAuth2 token, see https://github.com/hadley/httr/releases/tag/v0.3

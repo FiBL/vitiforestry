@@ -1,0 +1,729 @@
+---
+title: "Vitiforestry Physiology"
+author: "Natacha Bodenhausen"
+date: "`r Sys.Date()`"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+library(tidyverse)
+library(lme4) # fitting linear mixed models
+library(emmeans)
+library(nlme)
+library(lmerTest)
+
+library(patchwork)
+
+
+
+my_theme <- theme_bw() + # classic dark on light ggplot2
+  theme(panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank())
+
+makeFig <- TRUE
+
+theme_presentation <-theme(text = element_text(size = 20))
+
+theme_main <-theme(text = element_text(size = 10))
+
+my_cols <- c(
+  "Sun"     = "#FDB813",  # golden yellow
+  "Tree"    = "#228B22",  # forest green
+  "Shade"   = "#5F7F9A",  # blue-gray
+  "Control" = "#F4A261"   # warm apricot
+)
+
+```
+
+## Analysis of physiology data
+
+
+```{r, echo = TRUE}
+phys_2023 <- read_csv("../data/physiology/A_Vitiforst_Salix_Physiologiy_2023.csv",
+                 col_types = "fffffdddddddd")
+
+
+```
+
+```{r, eval = FALSE}
+explanatory <- phys_2023[,1:4]
+
+explanatory %>% unique %>% group_by(Salix, Tree_number, Measurement_position) %>% count()
+```
+
+The response variables are `r colnames(phys_2023[,6:13])`.
+
+In this script, I analyzed `Water_potential_mpa` and `A` which is a measure of CO2 assimilation.
+
+For some response variables, the measurements were performed at multiple dates.
+
+For each response variables, there are 8 (in 2024) and 5 (in 2023) replicates which are described by the variables: 
+
+1. `Salix` which is the row in the vineyard where the trees are present (there are two rows of trees)
+
+2. `Tree_number` which tree from the top of the vineyard
+
+3. `Tree_position`, which can be `up`, `mid` and `down` and refer approximately to the position of the tree in the vineyards.
+
+4. four `Measurement_position`: A which will be recoded as "sun", B for "tree", C for "shade", and D for"control" (Figure 1). 
+
+All four variables are concatenated into a new variable `ID` to be used for plotting and for mixed effect models (32 levels).
+
+`Measurement_position` is the main explanatory variable: **what is the effect of the tree on grapevine physiology?**
+
+
+
+
+
+
+We hypothesize that samples in the shade or close to the tree will have lower Water_potential_mpa compared to the other points.
+
+
+
+```{r}
+phys_2024 <- read_csv("../data/physiology/A_Vitiforst_Salix_Physiologiy_2024.csv",
+                 col_types = "fffffdddddddd")
+
+```
+
+
+```{r fig-sampling-point, echo=FALSE, fig.cap="Sampling point", out.width="75%", fig.align="center"}
+knitr::include_graphics("../images/physiology_v2.png")
+```
+
+
+
+
+
+
+```{r prepare_data_2023, warning=FALSE}
+
+
+# new grouping variables for line plots and mixed effect models
+phys_2023 <- phys_2023%>%
+  mutate( ID = paste0(Tree_number, 
+                                 "_",
+                             Tree_position,
+                             "_",
+                             Salix,
+                             "_",
+                             Measurement_position))
+
+
+phys_2023$Date <- as.Date(phys_2023$Date, format = "%d.%m.%Y")
+
+
+## all explantory variables should be factor
+phys_2023 <- phys_2023 %>%
+mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "ID"), as.factor))
+
+# change names of levels
+
+phys_2023$Measurement_position <- recode(phys_2023$Measurement_position,
+  "A" = "Sun",
+  "B" = "Tree",
+  "C" = "Shade",
+  "D" = "Control"
+)
+
+# set control as the reference level
+phys_2023 <- phys_2023 %>%
+  mutate(Measurement_position = relevel(factor(Measurement_position), ref = "Control"))
+
+```
+
+
+```{r prepare_data_2024, warning=FALSE}
+
+
+# new grouping variables for line plots
+phys_2024 <- phys_2024%>%
+  mutate( ID = paste0(Tree_number, 
+                                 "_",
+                             Tree_position,
+                             "_",
+                             Salix,
+                             "_",
+                             Measurement_position))
+
+
+phys_2024$Date <- as.Date(phys_2024$Date, format = "%d.%m.%Y")
+
+
+## all explantory variables should be factor
+phys_2024 <- phys_2024 %>%
+mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "ID"), as.factor))
+
+# change names of levels
+
+phys_2024$Measurement_position <- recode(phys_2024$Measurement_position,
+  "A" = "Sun",
+  "B" = "Tree",
+  "C" = "Shade",
+  "D" = "Control"
+)
+
+# set control as the reference level
+phys_2024 <- phys_2024 %>%
+  mutate(Measurement_position = relevel(factor(Measurement_position), ref = "Control"))
+
+```
+
+
+\newpage
+
+
+## water potential 2023
+
+
+```{r}
+
+water_potential_2023 <- phys_2023 %>% filter(!is.na(Water_potential_mpa))
+
+water_potential_2023 <- droplevels(water_potential_2023)
+
+
+# note: water potential is negative
+ water_potential_2023 <- water_potential_2023 %>% 
+   mutate(Water_potential_mpa = -Water_potential_mpa)
+
+```
+
+Water potential was measured at four time points in 2023.
+
+```{r, eval = FALSE}
+water_potential_2023 %>% group_by(Date, Measurement_position) %>% count()
+```
+
+
+
+```{r}
+water_2023 <- ggplot(water_potential_2023,aes(x = Date,
+                              y = Water_potential_mpa,
+                              col = Measurement_position,
+                              group = ID)) +
+  #geom_point(alpha = 0.4) +
+  #geom_line(alpha = 0.4) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "line",
+    linewidth = 1.5) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "point",
+    size = 3)+
+    scale_colour_manual(values = my_cols) +
+   # stat_summary(
+   #  aes(group = Measurement_position),
+   #  fun.data = mean_sdl,
+   #  geom = "errorbar",
+   #  width = 0.1)+
+   #  scale_colour_manual(values = my_cols) +
+  my_theme+
+  theme(legend.position="none")+
+  labs(
+    title = "2023",
+    x = NULL,
+    y = "Stem water potential (MPa)",
+    color = "Position"
+  )
+
+water_2023
+
+
+if(makeFig == TRUE) ggsave("../figures/water_potential_2023.png",
+                           water_2023+theme_main,
+                           width = 14.33, 
+                           height = 10.23, 
+                           units = "cm")
+
+```
+
+\newpage
+
+
+### mixed effect model with random intercept
+
+```{r, eval = TRUE}
+# model 1 with lmer
+m1_water_2023 <- lmer(
+  Water_potential_mpa ~ Date * Measurement_position +
+    (1 | ID),
+  data = water_potential_2023,
+  REML = TRUE
+)
+
+anova(m1_water_2023)
+```
+
+Only `Date` has an effect. Water_potential_mpa changes over time. 
+
+There is no interaction effect: Water_potential_mpa changes the same for all the measurement_position.
+
+
+```{r}
+anova_water_2023 <- anova(m1_water_2023)
+
+# Convert row names (terms) to a column
+anova_water_2023 <- data.frame(
+  Term = rownames(anova_water_2023),
+  anova_water_2023,
+  row.names = NULL
+)
+
+# Export
+write.csv(
+  anova_water_2023,
+  "../results/Supplementary_ANOVA_water_2023.csv",
+  row.names = FALSE
+)
+```
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_water_2023, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+```{r, eval = FALSE}
+emm_date <- emmeans(m1_water_2023, ~ Date)
+
+emm_date
+
+contrast(
+  emm_date,
+  method = "trt.vs.ctrl",
+  ref = 1
+)
+```
+
+
+```{r, eval = FALSE}
+
+# if there was an interaction
+emm <- emmeans(
+  m1_water_2023,
+  ~ Measurement_position | Date
+)
+
+pairs(emm, adjust = "tukey")
+
+```
+
+
+## water potential 2024
+
+
+```{r}
+
+water_potential_2024 <- phys_2024 %>% filter(!is.na(Water_potential_mpa))
+
+water_potential_2024 <- droplevels(water_potential_2024)
+
+# note: water potential is negative
+ water_potential_2024 <- water_potential_2024 %>% 
+   mutate(Water_potential_mpa = -Water_potential_mpa)
+
+```
+
+
+Water potential was measured at three time points in 2024.
+
+```{r, eval = FALSE}
+water_potential_2024 %>% group_by(Date, Measurement_position) %>% count()
+```
+
+
+```{r}
+water_2024 <- ggplot(water_potential_2024,aes(x = Date,
+                              y = Water_potential_mpa,
+                              col = Measurement_position,
+                              group = ID)) +
+  #geom_point(alpha = 0.4) +
+  #geom_line(alpha = 0.4) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "line",
+    linewidth = 1.5) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "point",
+    size = 3)+
+    scale_colour_manual(values = my_cols) +
+   # stat_summary(
+   #  aes(group = Measurement_position),
+   #  fun.data = mean_se,
+   #  geom = "errorbar",
+   #  width = 0.1)+
+   #  scale_colour_manual(values = my_cols) +
+  my_theme+
+  theme(legend.position="right")+
+  labs(
+    title = "2024",
+    x = NULL,
+    y = "Stem water potential (MPa)",
+    color = "Position"
+  )
+
+water_2024
+
+
+if(makeFig == TRUE) ggsave("../figures/water_only_mean_2024.png",
+                           water_2024+theme_main,
+                           width = 14.33, 
+                           height = 10.23, 
+                           units = "cm")
+
+```
+
+### mixed effect with random intercept
+
+```{r, echo = TRUE}
+
+
+
+m1_water_2024 <- lmer(
+  Water_potential_mpa ~ Date * Measurement_position +
+    (1 | ID),
+  data = water_potential_2024,
+  REML = TRUE
+)
+
+
+anova(m1_water_2024)
+
+
+
+
+```
+
+
+
+```{r}
+anova_water_2024 <- anova(m1_water_2024)
+
+# Convert row names (terms) to a column
+anova_water_2024 <- data.frame(
+  Term = rownames(anova_water_2024),
+  anova_water_2024,
+  row.names = NULL
+)
+
+# Export
+write.csv(
+  anova_water_2024,
+  "../results/Supplementary_ANOVA_water_2024.csv",
+  row.names = FALSE
+)
+```
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_water_2024, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+```{r, eval = FALSE}
+emm_date <- emmeans(m2_water_2024, ~ Date)
+
+emm_date
+
+contrast(
+  emm_date,
+  method = "trt.vs.ctrl",
+  ref = 1
+)
+```
+
+
+## CIRAS assmilation 2023
+
+
+```{r}
+
+assimilation_2023 <- phys_2023 %>% filter(!is.na(A))
+
+
+assimilation_2023 <- droplevels(assimilation_2023)
+
+```
+
+Assmilation was measured at two time points in 2023.
+
+```{r, eval = FALSE}
+assimilation_2023 %>% group_by(Date, Measurement_position) %>% count()
+```
+
+
+
+```{r}
+A_2023 <- ggplot(assimilation_2023,aes(x = Date,
+                              y = A,
+                              col = Measurement_position,
+                              group = ID)) +
+  #geom_point(alpha = 0.4) +
+  #geom_line(alpha = 0.4) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "line",
+    linewidth = 1.5) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "point",
+    size = 3)+
+    scale_colour_manual(values = my_cols) +
+   # stat_summary(
+   #  aes(group = Measurement_position),
+   #  fun.data = mean_sdl,
+   #  geom = "errorbar",
+   #  width = 0.1)+
+   #  scale_colour_manual(values = my_cols) +
+  my_theme+
+  theme(legend.position="none")+
+  labs(
+    title = "2023",
+    x = NULL,
+     y = expression("Net CO"[2]~"assimilation ("*mu*"mol CO"[2]~m^-2~s^-1*")"),
+    color = "Position"
+  )
+
+A_2023
+
+
+if(makeFig == TRUE) ggsave("../figures/assimilation_2023.png",
+                           A_2023+theme_main,
+                           width = 14.33, 
+                           height = 10.23, 
+                           units = "cm")
+
+```
+
+
+### mixed effect with random intercept
+
+```{r, echo = TRUE}
+
+
+
+# model 1 with lmer
+m1_A_2023 <- lmer(
+  A ~ Date * Measurement_position +
+    (1 | ID),
+  data = assimilation_2023,
+  REML = TRUE
+)
+
+
+anova(m1_A_2023)
+
+
+
+
+```
+
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_A_2023, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+
+```{r}
+anova_assimilation_2023 <- anova(m1_A_2023)
+
+# Convert row names (terms) to a column
+anova_assimilation_2023 <- data.frame(
+  Term = rownames(anova_assimilation_2023),
+  anova_assimilation_2023,
+  row.names = NULL
+)
+
+# Export
+write.csv(
+  anova_assimilation_2023,
+  "../results/Supplementary_ANOVA_ass_2023.csv",
+  row.names = FALSE
+)
+```
+
+## CIRAS assmilation 2024
+
+
+```{r}
+
+assimilation_2024 <- phys_2024 %>% filter(!is.na(A))
+
+assimilation_2024 <- droplevels(assimilation_2024)
+
+```
+
+Assmilation was measured at two time points in 2024.
+
+```{r, eval = FALSE}
+assimilation_2024 %>% group_by(Date, Measurement_position) %>% count()
+```
+
+
+
+```{r}
+A_2024 <- ggplot(assimilation_2024,aes(x = Date,
+                              y = A,
+                              col = Measurement_position,
+                              group = ID)) +
+  #geom_point(alpha = 0.4) +
+  #geom_line(alpha = 0.4) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "line",
+    linewidth = 1.5) +
+  stat_summary(
+    aes(group = Measurement_position),
+    fun = mean,
+    geom = "point",
+    size = 3)+
+    scale_colour_manual(values = my_cols) +
+   # stat_summary(
+   #  aes(group = Measurement_position),
+   #  fun.data = mean_sdl,
+   #  geom = "errorbar",
+   #  width = 0.1)+
+   #  scale_colour_manual(values = my_cols) +
+  my_theme+
+  theme(legend.position="none")+
+  labs(
+    title = "2024",
+    x = NULL,
+    y = expression("Net CO"[2]~"assimilation ("*mu*"mol CO"[2]~m^-2~s^-1*")"),
+    color = "Position"
+  )
+
+A_2024
+
+
+if(makeFig == TRUE) ggsave("../figures/assimilation_2024.png",
+                           A_2024+theme_main,
+                           width = 14.33, 
+                           height = 10.23, 
+                           units = "cm")
+
+```
+
+
+### mixed effect with random intercept
+
+```{r, echo = TRUE}
+
+# model 1 with lmer
+m1_A_2024 <- lmer(
+  A ~ Date * Measurement_position +
+    (1 | ID),
+  data = assimilation_2024,
+  REML = TRUE
+)
+
+
+
+
+anova(m1_A_2024)
+
+
+
+
+```
+
+
+
+```{r}
+anova_assimilation_2024 <- anova(m1_A_2024)
+
+# Convert row names (terms) to a column
+anova_assimilation_2024 <- data.frame(
+  Term = rownames(anova_assimilation_2024),
+  anova_assimilation_2024,
+  row.names = NULL
+)
+
+# Export
+write.csv(
+  anova_assimilation_2024,
+  "../results/Supplementary_ANOVA_ass_2024.csv",
+  row.names = FALSE
+)
+```
+
+
+```{r, eval = FALSE}
+
+## Simulated residuals do not seem to highlight some obvious problem
+simres <- DHARMa::simulateResiduals(m1_A_2024, n = 1000, seed = 1)
+
+plot(simres)
+
+
+
+
+
+```
+
+
+## Final physiology figure 
+```{r}
+
+ figure2 <- (water_2023 + water_2024 + 
+               A_2023 + A_2024) +
+  plot_layout(guides = "collect", ncol = 2) &
+  plot_annotation(tag_levels = "A") &
+   theme_main &
+  theme(legend.position = "bottom",
+         axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.tag = element_text(face = "bold", size = 10))
+
+figure2
+
+ggsave(
+  "../figures/Figure2_physiology.png",
+  plot = figure2,
+  width = 17, 
+  height = 17, 
+  units = "cm",
+  dpi = 300
+)
+```
+

@@ -1,0 +1,682 @@
+---
+title: "Soil Parameters in vitiforst project"
+author: Saskia Durisch and Natacha Bodenhausen
+date: '`r Sys.Date()`'
+output:
+  pdf_document:
+        toc: yes
+urlcolor: blue
+---
+
+```{r setup, echo = FALSE}
+
+knitr::opts_chunk$set(echo = FALSE, cache = FALSE, warnint = FALSE)
+suppressPackageStartupMessages(library(tidyverse))
+
+knitr::opts_chunk$set(dev = "cairo_pdf")
+
+```
+
+```{r Package installing, echo = FALSE, include = FALSE, warning=FALSE, message=FALSE}
+
+library(vegan)
+library(tidyverse)
+library(ggrepel)
+library(dplyr)
+library(readr)
+library(data.table)
+library(base)##
+library(ggfortify)
+library(factoextra)
+library(ggplot2)
+library(multcompView)#
+library(gridExtra)
+library(ggcorrplot)
+#library(ggResidpanel)#
+library(nlme) ##
+library(emmeans) #
+library(multcomp)
+library("stats")
+library(cowplot) # plot_grid
+
+```
+
+```{r color_plots, echo = FALSE, include = FALSE}
+color_position <-  c(
+  "up"      =    "lightblue",  
+  "mid"  =       "#0072B2",     
+  "down"    =    "darkblue")
+
+color_depth <-  c(
+  "topsoil"      =   "#5C4033" ,  
+  "subsoil"  =       "#A67C52")
+
+
+color_tree <-  c(
+  "no tree"      =   "#8CB164" ,  
+  "tree"  =       "#35523A")
+
+
+# here assign the four colors => two shades of purple for control and two shaded of green for tree
+four_colors <- c("subsoil_tree" = "#8CB164",
+                 "topsoil_tree" = "#35523A",
+                 "subsoil_no tree" = "#DCB6EB",
+                 "topsoil_no tree" = "#522796")
+
+
+```
+
+```{r,echo = FALSE, include = FALSE}
+#windowsFonts("TNR" = windowsFont("Times New Roman"))
+my_theme <- theme_bw() + # classic dark on light ggplot2
+  theme(panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank())
+
+makeFig <- TRUE
+
+theme_presentation <-theme(text = element_text(size = 20))
+
+theme_main <-theme(text = element_text(size = 10))
+
+
+```
+
+
+
+
+```{r fig-sampling-point, echo=FALSE, fig.cap="Soil sampling point", out.width="75%", fig.align="center"}
+knitr::include_graphics("../images/soil_v4.png")
+```
+
+
+```{r Dataframe adaptations, include = FALSE}
+
+soil <- read.table("../data/soil_data/Vitiforst_Salix_Soil_analysis_2023_2025.csv", sep = ",", header = TRUE)
+
+
+
+# Create Rownames with all the explanatory variables
+soil <- soil %>%
+  mutate(rowname = paste(
+    salix,
+    position,
+    tree,
+    row,
+    depth,
+    year,
+    sep = "_"
+  ))
+
+soil <- soil%>%  
+  column_to_rownames(var = "rowname")
+
+# depth should be a factor with two levels
+soil <- soil %>%
+  mutate(depth = case_when(
+      depth == "25" ~ "topsoil",
+      depth == "50" ~ "subsoil"))
+
+ soil$depth <- as.factor(soil$depth)
+ 
+
+# change name of explanatory variables
+soil <- soil %>%  
+  rename(tree_presence = tree,
+          vine_zone = row,
+          slope_position = position,
+         Salix_row = salix)
+
+
+# Level re-naming Rootstock Vinerow and Slope Positions
+soil$vine_zone <- factor(soil$vine_zone, 
+                         levels = c("R", "U"), 
+                         labels = c("alley", "rootstock"))
+
+soil$slope_position <- factor(soil$slope_position, 
+                              levels = c("A", "B", "C"), 
+                              labels = c("up", "mid", "down"))
+
+soil$Salix_row <- factor(soil$Salix_row, 
+                         levels = c("1", "2"), 
+                         labels = c("10","20"))
+
+soil$tree_presence <- factor(soil$tree_presence,
+                        levels = c("0","1"),
+                        labels = c("no tree", "tree"))
+
+
+
+
+
+
+# Adding letter code; color code for PCA; cld_code for Parameters graph and pwt_code for Parameters analysis dependent variable...
+soil <- soil%>%
+  mutate( cld_code = paste0(depth,
+                            ":", 
+                            slope_position),
+          cld_code_d = paste0(vine_zone,
+                            ":", 
+                           depth),
+          pwt_code = paste0(slope_position, 
+                            "_", 
+                            tree_presence, 
+                            "_", 
+                            vine_zone, 
+                            "_", 
+                            Salix_row),
+          location_code = paste0(slope_position, 
+                                 "_",
+                             depth,
+                            "_", 
+                            vine_zone, 
+                            "_", 
+                            Salix_row),
+          color_code = paste0(depth,
+                            "_", 
+                            tree_presence))
+
+
+
+## all explantory variables should be factor
+soil <- soil %>%
+mutate(across(c("Salix_row", "slope_position","tree_presence","vine_zone","depth","cld_code", "location_code", "color_code", "year"), as.factor))
+
+## what about year and Probenahme.Tiefe..cm= they are now integer
+
+#levels(soil$color_code)
+
+```
+
+## Prepare data for PCA
+
+```{r}
+
+# change names for nice plotting
+soil <- soil %>% 
+  mutate(Ntot = n_prozent, 
+         Ctot = c_prozent,
+         C_N_ratio = c_n,
+         pH = ph,
+         P = P_H2O,
+         K = K_H2O, 
+         Mg = Mg_H2O, 
+         Ca = Ca_H2O,
+         Cu = Cu_AAE, 
+         Fe = Fe_AAE,
+         Mn = Mn_AAE,
+         B = B_AAE, 
+         .keep ="unused")
+
+# only one 
+
+soil_selected <- soil %>%
+  dplyr::select(Ntot:C_N_ratio, pH, P:Ca, Cu:B  )
+
+# FOR PERMANOVA and for coloring the points in PCA
+env <-soil %>%
+  dplyr::select(,Salix_row:year)
+
+
+
+```
+
+## PERMANOVA analysis
+
+```{r}
+# use scaled data for both the PCA and the PERMANOVA
+
+scaled <- scale(soil_selected)
+
+# since we are using permutations, it's best to 
+set.seed(8037)
+
+# this was my original PERMONOVA
+
+adonis2(scaled ~ depth +slope_position +Salix_row +vine_zone+  year +tree_presence , data = env,  by = "margin", method = "euclidean", permutations = 999)
+
+
+# but CLaude said: "This run still permutes the samples freely, but samples from the same point at two depths, two zones and two years aren't independent."
+
+
+```
+
+```{r}
+
+## REVISION with Claude
+
+
+env$block <- interaction(env$Salix_row, env$slope_position, drop = TRUE)  # 6 blocks
+env$point <- interaction(env$block, env$tree_presence, drop = TRUE)       # 12 points
+
+# Whole-point permutation needs every point's samples in the same order
+ord    <- order(env$block, env$point, env$depth, env$vine_zone, env$year)
+env    <- env[ord, ]
+soil_z <- scale(soil_selected[ord, ])
+
+table(env$point)   # should be 8 for every point
+
+# 2. Tree presence: swap whole points within each block ------------------
+perm_tree <- how(
+  blocks = env$block,
+  plots  = Plots(strata = env$point, type = "free"),
+  within = Within(type = "none"),
+  nperm  = 999
+)
+
+res_tree <- adonis2(
+  soil_z ~ block + depth + vine_zone + year + tree_presence,
+  data = env, method = "euclidean", by = "margin",
+  permutations = perm_tree
+)
+
+res_tree     # read only the tree_presence row
+
+# 3. Depth, vine zone, year: permute within each point -------------------
+perm_within <- how(blocks = env$point, nperm = 999)
+res_within <- adonis2(
+  soil_z ~ point + depth + vine_zone + year,
+  data = env, method = "euclidean", by = "margin",
+  permutations = perm_within
+)
+res_within
+```
+
+
+```{r}
+
+tab_S4 <- rbind(
+  res_within[c("depth", "vine_zone", "year"), ],  # permuted within points
+  res_tree["tree_presence", ]                     # whole points swapped within blocks
+)
+tab_S4
+
+adonis_table <- tab_S4 %>%
+  as.data.frame() %>%
+  rownames_to_column("Factor") %>%
+  dplyr::select(Factor, Df, R2, F, `Pr(>F)`) %>%
+  rename(
+    `R²` = R2,
+    `p-value` = `Pr(>F)`
+  ) %>%
+  mutate(
+    `R²` = round(`R²`, 3),
+    F = round(F, 2),
+    `p-value` = round(`p-value`, 3)
+  )
+
+adonis_table
+
+# Export
+write.csv(
+  adonis_table,
+  "../results/Supplementary_PERMANOVA.csv",
+  row.names = FALSE
+)
+
+```
+
+```{r}
+# Principle component analysis
+pca_res <- prcomp(scaled)
+
+ 
+percent_var <- 100 * pca_res$sdev^2 / sum(pca_res$sdev^2)
+
+percent_axis <-round(percent_var,1)
+
+coordi <- (paste("PC", 
+                 paste(c(1:2), " (",percent_axis[1:2], "%",")",sep=""),
+                 sep=""))
+
+```
+
+```{r}
+geom.text.size = 5
+
+# Settings
+ahead <- 0.05   # Length of arrow heads
+offset <- 0.4 # distance between arrow head and center of blue text
+mult_arrow<-10
+
+
+
+PC1_PC2 <- as.data.frame(pca_res$x) %>% 
+  dplyr::select(PC1, PC2) 
+
+sites <- left_join(PC1_PC2 %>% rownames_to_column("sample"), 
+                    env %>% rownames_to_column("sample"), by = "sample")
+
+
+evt <- as.data.frame(pca_res$rotation) 
+
+evt <- (evt * mult_arrow) %>%
+  as.data.frame() %>% dplyr::select("PC1", "PC2") %>%
+  tibble::rownames_to_column("environment") %>%
+  mutate(len = sqrt(PC1^2 + PC2^2), 
+       hoffset = PC1/len*offset, voffset = PC2/len*offset)
+```
+
+## PCA depth
+```{r}
+pca_depth <- ggplot() +
+     geom_point(data = sites,
+             aes( x = PC1,  y = PC2, 
+                  col = depth),
+                  size = 3,
+             show.legend = TRUE) +
+  geom_segment(data = evt,
+               aes(x = 0, y = 0, 
+                   xend = PC1, yend = PC2), 
+                 color = "blue", 
+               arrow = arrow(length = unit(0.02,"npc"), 
+                             type = "open")) +
+   geom_text(data = evt,
+             aes(PC1 + hoffset, PC2 + voffset, 
+                label = environment),
+                  size = geom.text.size,
+             color = "blue") +
+  geom_hline(yintercept = 0, linetype = "dotted") +
+  geom_vline(xintercept = 0, linetype = "dotted") +
+   scale_colour_manual(values = color_depth)+
+  coord_equal(ratio = 1, clip = "off") +
+   labs(x = coordi[1], y = coordi[2]) +
+  theme_bw() +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())+
+  theme(legend.position = "bottom")
+
+print(pca_depth) 
+
+
+```
+
+## PCA slope position
+
+```{r}
+pca_slope_position <- ggplot() +
+     geom_point(data = sites,
+             aes( x = PC1,  y = PC2, 
+                  col = slope_position),
+                  size = 3,
+             show.legend = TRUE) +
+  geom_segment(data = evt,
+               aes(x = 0, y = 0, 
+                   xend = PC1, yend = PC2), 
+                 color = "blue", 
+               arrow = arrow(length = unit(0.02,"npc"), 
+                             type = "open")) +
+   geom_text(data = evt,
+             aes(PC1 + hoffset, PC2 + voffset, 
+                label = environment),
+                  size = geom.text.size,
+             color = "blue") +
+  geom_hline(yintercept = 0, linetype = "dotted") +
+  geom_vline(xintercept = 0, linetype = "dotted") +
+  scale_colour_manual(values = color_position)+
+  coord_equal(ratio = 1, clip = "off") +
+   labs(x = coordi[1], y = coordi[2]) +
+  theme_bw() +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())+
+  theme(legend.position = "bottom")
+
+print(pca_slope_position) 
+
+
+```
+
+\newpage
+
+```{r}
+
+```
+
+
+\newpage
+
+## final figure (main body)
+
+```{r}
+
+pca_soil <- plot_grid(
+  pca_depth + theme_main,
+  pca_slope_position + theme_main,
+  labels = c("A", "B"),
+  label_size = 12
+)
+
+
+
+
+pca_soil
+
+if(makeFig == TRUE) ggsave(
+  "../final_figures/pca.png",
+  pca_soil,
+  width = 18,
+  height = 12,
+  units = "cm",
+  dpi = 600
+)
+
+```
+
+## PCA for each depth
+
+
+```{r}
+soil_top <- soil %>%
+  dplyr::filter(depth =="topsoil")
+
+soil_sub <- soil %>%
+  dplyr::filter(depth =="subsoil")
+
+top_selected <- soil_top %>%
+  dplyr::select(Ntot:C_N_ratio, pH, P:Ca, Cu:B  )
+
+sub_selected <- soil_sub %>%
+  dplyr::select(Ntot:C_N_ratio, pH, P:Ca, Cu:B  )
+
+# FOR PERMANOVA and for coloring the points in PCA
+env_top <-soil_top %>%
+  dplyr::select(,Salix_row:year)
+
+env_sub <-soil_sub %>%
+  dplyr::select(,Salix_row:year)
+
+
+```
+
+
+## PCA topsoil
+
+```{r}
+# Principle component analysis
+scaled <- scale(top_selected)
+pca_res <- prcomp(scaled)
+
+ 
+percent_var <- 100 * pca_res$sdev^2 / sum(pca_res$sdev^2)
+
+percent_axis <-round(percent_var,1)
+
+coordi <- (paste("PC", 
+                 paste(c(1:2), " (",percent_axis[1:2], "%",")",sep=""),
+                 sep=""))
+
+```
+
+
+```{r}
+geom.text.size = 5
+
+# Settings
+ahead <- 0.05   # Length of arrow heads
+offset <- 0.4 # distance between arrow head and center of blue text
+mult_arrow<-10
+
+
+
+PC1_PC2 <- as.data.frame(pca_res$x) %>% 
+  dplyr::select(PC1, PC2) 
+
+sites <- left_join(PC1_PC2 %>% rownames_to_column("sample"), 
+                    env_top %>% rownames_to_column("sample"), by = "sample")
+
+
+evt <- as.data.frame(pca_res$rotation) 
+
+evt <- (evt * mult_arrow) %>%
+  as.data.frame() %>% dplyr::select("PC1", "PC2") %>%
+  tibble::rownames_to_column("environment") %>%
+  mutate(len = sqrt(PC1^2 + PC2^2), 
+       hoffset = PC1/len*offset, voffset = PC2/len*offset)
+```
+
+```{r}
+pca_top <- ggplot() +
+     geom_point(data = sites,
+             aes( x = PC1,  y = PC2, 
+                  col = tree_presence),
+                  size = 3,
+             show.legend = TRUE) +
+  geom_segment(data = evt,
+               aes(x = 0, y = 0, 
+                   xend = PC1, yend = PC2), 
+                 color = "blue", 
+               arrow = arrow(length = unit(0.02,"npc"), 
+                             type = "open")) +
+   geom_text(data = evt,
+             aes(PC1 + hoffset, PC2 + voffset, 
+                label = environment),
+                  size = geom.text.size,
+             color = "blue") +
+  geom_hline(yintercept = 0, linetype = "dotted") +
+  geom_vline(xintercept = 0, linetype = "dotted") +
+   scale_colour_manual(values = color_tree)+
+  #coord_equal(ratio = 1, clip = "off") +
+   labs(title = "topsoil",
+        x = coordi[1], y = coordi[2]) +
+  theme_bw() +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())+
+  theme(legend.position = "bottom")
+
+print(pca_top) 
+
+
+```
+
+## final figure (supplemental)
+
+
+## PCA subpsoil
+
+```{r}
+# Principle component analysis
+scaled <- scale(sub_selected)
+pca_res <- prcomp(scaled)
+
+ 
+percent_var <- 100 * pca_res$sdev^2 / sum(pca_res$sdev^2)
+
+percent_axis <-round(percent_var,1)
+
+coordi <- (paste("PC", 
+                 paste(c(1:2), " (",percent_axis[1:2], "%",")",sep=""),
+                 sep=""))
+
+```
+
+
+```{r}
+geom.text.size = 5
+
+# Settings
+ahead <- 0.05   # Length of arrow heads
+offset <- 0.4 # distance between arrow head and center of blue text
+mult_arrow<-10
+
+
+
+PC1_PC2 <- as.data.frame(pca_res$x) %>% 
+  dplyr::select(PC1, PC2) 
+
+sites <- left_join(PC1_PC2 %>% rownames_to_column("sample"), 
+                    env_sub %>% rownames_to_column("sample"), by = "sample")
+
+
+evt <- as.data.frame(pca_res$rotation) 
+
+evt <- (evt * mult_arrow) %>%
+  as.data.frame() %>% dplyr::select("PC1", "PC2") %>%
+  tibble::rownames_to_column("environment") %>%
+  mutate(len = sqrt(PC1^2 + PC2^2), 
+       hoffset = PC1/len*offset, voffset = PC2/len*offset)
+```
+
+```{r}
+pca_subsoil <- ggplot() +
+     geom_point(data = sites,
+             aes( x = PC1,  y = PC2, 
+                  col = tree_presence),
+                  size = 3,
+             show.legend = TRUE) +
+  geom_segment(data = evt,
+               aes(x = 0, y = 0, 
+                   xend = PC1, yend = PC2), 
+                 color = "blue", 
+               arrow = arrow(length = unit(0.02,"npc"), 
+                             type = "open")) +
+   geom_text(data = evt,
+             aes(PC1 + hoffset, PC2 + voffset, 
+                label = environment),
+                  size = geom.text.size,
+             color = "blue") +
+  geom_hline(yintercept = 0, linetype = "dotted") +
+  geom_vline(xintercept = 0, linetype = "dotted") +
+   scale_colour_manual(values = color_tree)+
+  #coord_equal(ratio = 1, clip = "off") +
+   labs(title = "subsoil",
+        x = coordi[1], y = coordi[2]) +
+  theme_bw() +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank())+
+  theme(legend.position = "bottom")
+
+print(pca_subsoil) 
+
+
+```
+
+## final figure (supplemental)
+
+```{r}
+
+
+pca_supplemental <- plot_grid(
+     pca_top + theme_main,
+
+   pca_subsoil + theme_main,
+  
+  labels = c("A", "B"),
+  label_size = 12
+)
+
+
+
+
+pca_supplemental
+
+if(makeFig == TRUE) ggsave(
+  "../final_figures/pca_supplemental.png",
+  pca_supplemental,
+  width = 16.5,
+  height = 8,
+  units = "cm",
+  dpi = 600
+)
+
+```
+
+
