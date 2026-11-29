@@ -29,6 +29,9 @@ theme_presentation <-theme(text = element_text(size = 20))
 
 theme_main <-theme(text = element_text(size = 10))
 
+# shift positions slightly sideways so that error bars do not overlap
+dodge <- position_dodge(width = 0.25)
+
 my_cols <- c(
   "Sun"     = "#FDB813",  # golden yellow
   "Tree"    = "#228B22",  # forest green
@@ -42,7 +45,7 @@ my_cols <- c(
 
 
 ```{r, echo = TRUE}
-phys_2023 <- read_csv("../data/physiology/A_Vitiforst_Salix_Physiologiy_2023.csv",
+phys_2023 <- read_csv("../data/physiology/A_Vitiforestry_Salix_Physiology_2023.csv",
                  col_types = "fffffdddddddd")
 
 
@@ -60,7 +63,7 @@ In this script, I analyzed `Water_potential_mpa` and `A` which is a measure of C
 
 For some response variables, the measurements were performed at multiple dates.
 
-For each response variables, there are 8 (in 2024) and 5 (in 2023) replicates which are described by the variables: 
+For each response variables, there are 8 (in 2023) and 5 (in 2024) replicate trees. Each measurement is described by the variables: 
 
 1. `Salix` which is the row in the vineyard where the trees are present (there are two rows of trees)
 
@@ -70,7 +73,7 @@ For each response variables, there are 8 (in 2024) and 5 (in 2023) replicates wh
 
 4. four `Measurement_position`: A which will be recoded as "sun", B for "tree", C for "shade", and D for"control" (Figure 1). 
 
-All four variables are concatenated into a new variable `ID` to be used for plotting and for mixed effect models (32 levels).
+All four variables are concatenated into a new variable `ID`, which identifies one sampling point (one grapevine at one measurement position next to one tree). Each `ID` is measured repeatedly over the dates, so `ID` is used for plotting and as the random effect in the mixed effect models (8 trees x 4 positions = 32 levels in 2023, 5 trees x 4 positions = 20 levels in 2024).
 
 `Measurement_position` is the main explanatory variable: **what is the effect of the tree on grapevine physiology?**
 
@@ -84,7 +87,7 @@ We hypothesize that samples in the shade or close to the tree will have lower Wa
 
 
 ```{r}
-phys_2024 <- read_csv("../data/physiology/A_Vitiforst_Salix_Physiologiy_2024.csv",
+phys_2024 <- read_csv("../data/physiology/A_Vitiforestry_Salix_Physiology_2024.csv",
                  col_types = "fffffdddddddd")
 
 ```
@@ -104,7 +107,8 @@ knitr::include_graphics("../images/physiology_v2.png")
 
 # new grouping variables for line plots and mixed effect models
 phys_2023 <- phys_2023%>%
-  mutate( ID = paste0(Tree_number, 
+  mutate( Tree = paste0(Salix, "_", Tree_number), # block: each tree (8 in 2023, 5 in 2024) has 4 measurement positions around it
+          ID = paste0(Tree_number, 
                                  "_",
                              Tree_position,
                              "_",
@@ -118,7 +122,7 @@ phys_2023$Date <- as.Date(phys_2023$Date, format = "%d.%m.%Y")
 
 ## all explantory variables should be factor
 phys_2023 <- phys_2023 %>%
-mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "ID"), as.factor))
+mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "Tree", "ID"), as.factor))
 
 # change names of levels
 
@@ -141,7 +145,8 @@ phys_2023 <- phys_2023 %>%
 
 # new grouping variables for line plots
 phys_2024 <- phys_2024%>%
-  mutate( ID = paste0(Tree_number, 
+  mutate( Tree = paste0(Salix, "_", Tree_number), # block: each tree (8 in 2023, 5 in 2024) has 4 measurement positions around it
+          ID = paste0(Tree_number, 
                                  "_",
                              Tree_position,
                              "_",
@@ -155,7 +160,7 @@ phys_2024$Date <- as.Date(phys_2024$Date, format = "%d.%m.%Y")
 
 ## all explantory variables should be factor
 phys_2024 <- phys_2024 %>%
-mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "ID"), as.factor))
+mutate(across(c("Salix", "Tree_number","Tree_position","Measurement_position","Date", "Tree", "ID"), as.factor))
 
 # change names of levels
 
@@ -209,21 +214,24 @@ water_2023 <- ggplot(water_potential_2023,aes(x = Date,
   #geom_line(alpha = 0.4) +
   stat_summary(
     aes(group = Measurement_position),
+    fun.data = mean_se, # mean +/- standard error across trees
+    geom = "errorbar",
+    width = 0.2,
+    linewidth = 0.4,
+    position = dodge) +
+  stat_summary(
+    aes(group = Measurement_position),
     fun = mean,
     geom = "line",
-    linewidth = 1.5) +
+    linewidth = 0.6,
+    position = dodge) +
   stat_summary(
     aes(group = Measurement_position),
     fun = mean,
     geom = "point",
-    size = 3)+
-    scale_colour_manual(values = my_cols) +
-   # stat_summary(
-   #  aes(group = Measurement_position),
-   #  fun.data = mean_sdl,
-   #  geom = "errorbar",
-   #  width = 0.1)+
-   #  scale_colour_manual(values = my_cols) +
+    size = 1.8,
+    position = dodge) +
+  scale_colour_manual(values = my_cols) +
   my_theme+
   theme(legend.position="none")+
   labs(
@@ -236,11 +244,7 @@ water_2023 <- ggplot(water_potential_2023,aes(x = Date,
 water_2023
 
 
-if(makeFig == TRUE) ggsave("../figures/water_potential_2023.png",
-                           water_2023+theme_main,
-                           width = 14.33, 
-                           height = 10.23, 
-                           units = "cm")
+
 
 ```
 
@@ -253,7 +257,7 @@ if(makeFig == TRUE) ggsave("../figures/water_potential_2023.png",
 # model 1 with lmer
 m1_water_2023 <- lmer(
   Water_potential_mpa ~ Date * Measurement_position +
-    (1 | ID),
+    (1 | Tree) + (1 | ID),
   data = water_potential_2023,
   REML = TRUE
 )
@@ -357,21 +361,24 @@ water_2024 <- ggplot(water_potential_2024,aes(x = Date,
   #geom_line(alpha = 0.4) +
   stat_summary(
     aes(group = Measurement_position),
+    fun.data = mean_se, # mean +/- standard error across trees
+    geom = "errorbar",
+    width = 0.2,
+    linewidth = 0.4,
+    position = dodge) +
+  stat_summary(
+    aes(group = Measurement_position),
     fun = mean,
     geom = "line",
-    linewidth = 1.5) +
+    linewidth = 0.6,
+    position = dodge) +
   stat_summary(
     aes(group = Measurement_position),
     fun = mean,
     geom = "point",
-    size = 3)+
-    scale_colour_manual(values = my_cols) +
-   # stat_summary(
-   #  aes(group = Measurement_position),
-   #  fun.data = mean_se,
-   #  geom = "errorbar",
-   #  width = 0.1)+
-   #  scale_colour_manual(values = my_cols) +
+    size = 1.8,
+    position = dodge) +
+  scale_colour_manual(values = my_cols) +
   my_theme+
   theme(legend.position="right")+
   labs(
@@ -384,11 +391,7 @@ water_2024 <- ggplot(water_potential_2024,aes(x = Date,
 water_2024
 
 
-if(makeFig == TRUE) ggsave("../figures/water_only_mean_2024.png",
-                           water_2024+theme_main,
-                           width = 14.33, 
-                           height = 10.23, 
-                           units = "cm")
+
 
 ```
 
@@ -400,7 +403,7 @@ if(makeFig == TRUE) ggsave("../figures/water_only_mean_2024.png",
 
 m1_water_2024 <- lmer(
   Water_potential_mpa ~ Date * Measurement_position +
-    (1 | ID),
+    (1 | Tree) + (1 | ID),
   data = water_potential_2024,
   REML = TRUE
 )
@@ -448,7 +451,7 @@ plot(simres)
 
 
 ```{r, eval = FALSE}
-emm_date <- emmeans(m2_water_2024, ~ Date)
+emm_date <- emmeans(m1_water_2024, ~ Date)
 
 emm_date
 
@@ -489,21 +492,24 @@ A_2023 <- ggplot(assimilation_2023,aes(x = Date,
   #geom_line(alpha = 0.4) +
   stat_summary(
     aes(group = Measurement_position),
+    fun.data = mean_se, # mean +/- standard error across trees
+    geom = "errorbar",
+    width = 0.2,
+    linewidth = 0.4,
+    position = dodge) +
+  stat_summary(
+    aes(group = Measurement_position),
     fun = mean,
     geom = "line",
-    linewidth = 1.5) +
+    linewidth = 0.6,
+    position = dodge) +
   stat_summary(
     aes(group = Measurement_position),
     fun = mean,
     geom = "point",
-    size = 3)+
-    scale_colour_manual(values = my_cols) +
-   # stat_summary(
-   #  aes(group = Measurement_position),
-   #  fun.data = mean_sdl,
-   #  geom = "errorbar",
-   #  width = 0.1)+
-   #  scale_colour_manual(values = my_cols) +
+    size = 1.8,
+    position = dodge) +
+  scale_colour_manual(values = my_cols) +
   my_theme+
   theme(legend.position="none")+
   labs(
@@ -516,11 +522,6 @@ A_2023 <- ggplot(assimilation_2023,aes(x = Date,
 A_2023
 
 
-if(makeFig == TRUE) ggsave("../figures/assimilation_2023.png",
-                           A_2023+theme_main,
-                           width = 14.33, 
-                           height = 10.23, 
-                           units = "cm")
 
 ```
 
@@ -534,7 +535,7 @@ if(makeFig == TRUE) ggsave("../figures/assimilation_2023.png",
 # model 1 with lmer
 m1_A_2023 <- lmer(
   A ~ Date * Measurement_position +
-    (1 | ID),
+    (1 | Tree) + (1 | ID),
   data = assimilation_2023,
   REML = TRUE
 )
@@ -610,21 +611,24 @@ A_2024 <- ggplot(assimilation_2024,aes(x = Date,
   #geom_line(alpha = 0.4) +
   stat_summary(
     aes(group = Measurement_position),
+    fun.data = mean_se, # mean +/- standard error across trees
+    geom = "errorbar",
+    width = 0.2,
+    linewidth = 0.4,
+    position = dodge) +
+  stat_summary(
+    aes(group = Measurement_position),
     fun = mean,
     geom = "line",
-    linewidth = 1.5) +
+    linewidth = 0.6,
+    position = dodge) +
   stat_summary(
     aes(group = Measurement_position),
     fun = mean,
     geom = "point",
-    size = 3)+
-    scale_colour_manual(values = my_cols) +
-   # stat_summary(
-   #  aes(group = Measurement_position),
-   #  fun.data = mean_sdl,
-   #  geom = "errorbar",
-   #  width = 0.1)+
-   #  scale_colour_manual(values = my_cols) +
+    size = 1.8,
+    position = dodge) +
+  scale_colour_manual(values = my_cols) +
   my_theme+
   theme(legend.position="none")+
   labs(
@@ -637,11 +641,7 @@ A_2024 <- ggplot(assimilation_2024,aes(x = Date,
 A_2024
 
 
-if(makeFig == TRUE) ggsave("../figures/assimilation_2024.png",
-                           A_2024+theme_main,
-                           width = 14.33, 
-                           height = 10.23, 
-                           units = "cm")
+
 
 ```
 
@@ -653,7 +653,7 @@ if(makeFig == TRUE) ggsave("../figures/assimilation_2024.png",
 # model 1 with lmer
 m1_A_2024 <- lmer(
   A ~ Date * Measurement_position +
-    (1 | ID),
+    (1 | Tree) + (1 | ID),
   data = assimilation_2024,
   REML = TRUE
 )
@@ -706,7 +706,7 @@ plot(simres)
 ## Final physiology figure 
 ```{r}
 
- figure2 <- (water_2023 + water_2024 + 
+ figure4 <- (water_2023 + water_2024 + 
                A_2023 + A_2024) +
   plot_layout(guides = "collect", ncol = 2) &
   plot_annotation(tag_levels = "A") &
@@ -715,11 +715,11 @@ plot(simres)
          axis.text.x = element_text(angle = 45, hjust = 1),
         plot.tag = element_text(face = "bold", size = 10))
 
-figure2
+figure4
 
 ggsave(
-  "../figures/Figure2_physiology.png",
-  plot = figure2,
+  "../figures/Figure4_physiology.png",
+  plot = figure4,
   width = 17, 
   height = 17, 
   units = "cm",
@@ -727,3 +727,112 @@ ggsave(
 )
 ```
 
+
+
+```{r table_S3_word, include = FALSE}
+## Supplementary Table S3: the four ANOVA tables in one Word document
+library(flextable)
+library(officer)
+
+# round the numbers the way they are reported in the manuscript
+# 3 significant digits, keeping trailing zeros (0.240, not 0.24)
+sig3 <- function(x) sub("[.]$", "", formatC(x, digits = 3, format = "fg", flag = "#"))
+
+format_anova <- function(anova_df) {
+  anova_df %>%
+    mutate(
+      Term = recode(Term,
+                    "Measurement_position" = "Position",
+                    "Date:Measurement_position" = "Date × Position"),
+      `Sum Sq`  = sig3(Sum.Sq),
+      `Mean Sq` = sig3(Mean.Sq),
+      NumDF     = as.character(NumDF),
+      DenDF     = sprintf("%.1f", DenDF),
+      `F value` = sprintf("%.2f", F.value),
+      p_num     = Pr..F.,
+      `p value` = ifelse(Pr..F. < 0.001, "< 0.001", sprintf("%.3f", Pr..F.))
+    )
+}
+
+# one flextable per ANOVA, with grid borders as in the manuscript
+make_anova_table <- function(anova_df) {
+  format_anova(anova_df) %>%
+    flextable(col_keys = c("Term", "Sum Sq", "Mean Sq", "NumDF", "DenDF", "F value", "p value")) %>%
+    theme_box() %>%
+    bold(part = "header") %>%
+    bold(i = ~ p_num < 0.05, j = "p value") %>%   # significant terms in bold
+    align(j = 2:7, align = "center", part = "all") %>%
+    font(fontname = "Calibri", part = "all") %>%
+    fontsize(size = 11, part = "all") %>%
+    width(j = 1, width = 1.6) %>%
+    width(j = 2:7, width = 0.85)
+}
+
+txt      <- fp_text(font.family = "Calibri", font.size = 12)
+txt_bold <- update(txt, bold = TRUE)
+txt_sub  <- update(txt_bold, vertical.align = "subscript")
+txt_note <- update(txt, font.size = 10)
+txt_note_sub <- update(txt_note, vertical.align = "subscript")
+txt_note_sup <- update(txt_note, vertical.align = "superscript")
+
+table_S3 <- list(
+  list(title = fpar(ftext("A) Stem water potential in 2023 (8 replicates per position)", txt_bold)),
+       anova = anova_water_2023),
+  list(title = fpar(ftext("B) Stem water potential in 2024 (5 replicates per position)", txt_bold)),
+       anova = anova_water_2024),
+  list(title = fpar(ftext("C) Net CO", txt_bold), ftext("2", txt_sub),
+                    ftext(" assimilation in 2023 (8 replicates per position)", txt_bold)),
+       anova = anova_assimilation_2023),
+  list(title = fpar(ftext("D) Net CO", txt_bold), ftext("2", txt_sub),
+                    ftext(" assimilation in 2024 (5 replicates per position)", txt_bold)),
+       anova = anova_assimilation_2024)
+)
+
+doc <- read_docx() %>%
+  body_set_default_section(prop_section(
+    page_size = page_size(orient = "portrait", width = 8.27, height = 11.69), # A4
+    page_margins = page_mar(top = 0.95, bottom = 0.75, left = 0.79, right = 0.98)
+  )) %>%
+  body_add_fpar(fpar(
+    ftext("Table S3. ", txt_bold),
+    ftext(paste("Type III analysis of variance (Satterthwaite's method) of the effects of",
+                "sampling date, measurement position and their interaction on grapevine physiology."),
+          txt)
+  )) %>%
+  body_add_par("")
+
+for (tab in table_S3) {
+  doc <- doc %>%
+    body_add_fpar(tab$title) %>%
+    body_add_flextable(make_anova_table(tab$anova), align = "left") %>%
+    body_add_par("")
+}
+
+doc <- doc %>%
+  body_add_fpar(fpar(
+    ftext(paste("Linear mixed models: response ~ Date × Position + (1 | Tree) + (1 | Sampling point),",
+                "fitted by REML with lme4 and lmerTest. Position: Sun, Tree, Shade and Control (reference).",
+                "Stem water potential in MPa; net CO"), txt_note),
+    ftext("2", txt_note_sub),
+    ftext(" assimilation in µmol CO", txt_note),
+    ftext("2", txt_note_sub),
+    ftext(" m", txt_note), ftext("−2", txt_note_sup),
+    ftext(" s", txt_note), ftext("−1", txt_note_sup),
+    ftext(paste(". Sum Sq, sum of squares; Mean Sq, mean square; NumDF and DenDF, numerator and",
+                "denominator degrees of freedom. p values < 0.05 are shown in bold."), txt_note)
+  ))
+
+print(doc, target = "../manuscript/Table_S3_physiology_ANOVA.docx")
+```
+
+
+## Revision notes (29.11.2026)
+
+This script was revised with the help of Claude Code (version 2.1.332, model Claude Opus 5.5, Anthropic).
+
+- Corrected the file names (`physiology.Rmd`, `A_Vitiforestry_Salix_Physiology_2023/2024.csv`), the number of replicate trees in the text (8 in 2023, 5 in 2024) and a chunk that referred to an undefined model (`m2_water_2024`).
+- Added `Tree` as a random effect to all mixed models, `(1 | Tree) + (1 | ID)`, because the four measurement positions around one tree form a block. The conclusions did not change: `Date` is significant for water potential (2023 and 2024) and for assimilation in 2024, and `Measurement_position` is never significant. Three models give a singular fit because one variance is estimated as zero; their tests are identical to those of the reduced models.
+- Final figure: thinner lines and smaller points, and error bars showing mean ± standard error across trees.
+- Supplementary Table S3 (the four Type III ANOVA tables) is now written to `../manuscript/Table_S3_physiology_ANOVA.docx` by the chunk `table_S3_word`.
+
+The author of the script (Natacha Bodenhausen) reviewed the changes and decided to keep them.
