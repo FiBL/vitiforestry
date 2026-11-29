@@ -351,6 +351,7 @@ cld_oechsle$.group <- gsub("\\s+", "", cld_oechsle$.group)
 
 The Oechsle degree is impacted by the tree (lower in the shade compared to tree).
 
+\newpage
 
 ## 2023 °Oechsle some numbers for the paper
 ```{r}
@@ -962,6 +963,73 @@ anova(m1_pH)
 ```
 
 
+\newpage
+
+# 2024 mentioned in the text but no figures
+
+Same four variables as for 2023, with the 17 samples of 2024 (5 Control, 3 Sun, 4 Tree, 5 Shade).
+
+## 2024 Delta C13
+
+```{r, eval = TRUE}
+m1_deltaC13_2024 <- lmer(
+  Delta_C13 ~ Measurement_position +
+    (1 | Tree),
+  data = berry_2024,
+  REML = TRUE
+)
+
+anova(m1_deltaC13_2024)
+```
+
+No significant effect of position on delta C13 (p = `r sprintf("%.3f", anova(m1_deltaC13_2024)[["Pr(>F)"]])`).
+
+## 2024 Berry weight
+
+```{r, eval = TRUE}
+m1_weight_2024 <- lmer(
+  berry_weight ~ Measurement_position +
+    (1 | Tree),
+  data = berry_2024,
+  REML = TRUE
+)
+
+anova(m1_weight_2024)
+```
+
+No significant effect of position on berry weight (p = `r sprintf("%.3f", anova(m1_weight_2024)[["Pr(>F)"]])`).
+
+## 2024 Potassium
+
+```{r, eval = TRUE}
+m1_potassium_2024 <- lmer(
+  Kalium ~ Measurement_position +
+    (1 | Tree),
+  data = berry_2024,
+  REML = TRUE
+)
+
+anova(m1_potassium_2024)
+```
+
+No significant effect of position on potassium (p = `r sprintf("%.3f", anova(m1_potassium_2024)[["Pr(>F)"]])`).
+
+## 2024 pH
+
+```{r, eval = TRUE}
+m1_pH_2024 <- lmer(
+  pH ~ Measurement_position +
+    (1 | Tree),
+  data = berry_2024,
+  REML = TRUE
+)
+
+anova(m1_pH_2024)
+```
+
+No significant effect of position on pH (p = `r sprintf("%.3f", anova(m1_pH_2024)[["Pr(>F)"]])`).
+
+
 
 
 
@@ -971,6 +1039,6 @@ This script was revised with the help of Claude Code (version 2.1.332, model Cla
 
 - Model check: the design is a randomised complete block, with one sample per tree and measurement position, so `Measurement_position + (1 | Tree)` is appropriate. In 2023 (balanced) the mixed model gives the same F tests as a fixed-block ANOVA, and the residuals look fine. The grouping variable was renamed from `ID` to `Tree`, as in the physiology script.
 - All tests and post-hoc comparisons use Satterthwaite degrees of freedom (`emm_options(lmer.df = "satterthwaite")`), and the compact letters use the Tukey correction, like the pairwise differences reported in the text.
-- Variables: malic-to-tartaric ratio, must density and YAN were kept as the main berry variables; delta C13, berry weight, potassium and pH are kept because they are reported in the manuscript text. Variables that are components of the main ones (tartaric and malic acid, total acidity, ammonium and amine nitrogen, glucose + fructose) were removed.
+- Variables: malic-to-tartaric ratio, must density and YAN were kept as the main berry variables; delta C13, berry weight, potassium and pH are kept because they are reported in the manuscript text, and are now also analysed for 2024. Variables that are components of the main ones (tartaric and malic acid, total acidity, ammonium and amine nitrogen, glucose + fructose) were removed.
 - Corrected the number of replicates (8 trees in 2023; 17 samples from 5 trees in 2024: 5 Control, 5 Shade, 4 Tree and 3 Sun), the notes on the 2024 results and on berry weight, the residual checks that referred to the wrong models, typos, and the data file names (`A_Vitiforestry_Salix_Berry_2023/2024.csv`). The definition of YAN now cites Bell & Henschke (2005).
 - Figure: subtitles with degrees of freedom (`stat_label_lmer()`), and compact letters placed relative to the data (`letter_height()`).
