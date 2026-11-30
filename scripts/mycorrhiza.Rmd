@@ -1,5 +1,5 @@
 ---
-title: "Mycorrhizal communities of Vitiforst project"
+title: "Mycorrhizal communities"
 author: Natacha Bodenhausen
 date: '`r Sys.Date()`'
 output:
@@ -68,7 +68,7 @@ makeFig <- TRUE
 
 
 ```{r, eval = TRUE}
-sample_table <- read.table("../data/mycorrhiza_data/Sample_Excel.txt",
+sample_table <- read.table("../data/mycorrhiza/Sample_Excel.txt",
                            header = TRUE)
 
 
@@ -121,7 +121,7 @@ For now, remove control samples from the physeq object but it would be nice to a
 
 
 #import OTU table
-otufile      <- "../data/mycorrhiza_data/p1089_run240327_ITS_ZOTU_c97_Count_UNITEallEuk.txt"
+otufile      <- "../data/mycorrhiza/p1089_run240327_ITS_ZOTU_c97_Count_UNITEallEuk.txt"
 
 physeq <- import_qiime(otufilename = otufile, verbose=FALSE)
 
@@ -285,7 +285,7 @@ p_phyla <- ggplot(molten_dat_phylum_merge,
 
 p_phyla
 
-if(makeFig == TRUE) ggsave("../final_figures/AMF_stacked_barplot.png",
+if(makeFig == TRUE) ggsave("../figures/AMF_stacked_barplot.png",
        p_phyla + theme_main, 
        width = 16.5, 
        height = 12, 
@@ -540,7 +540,7 @@ contamination <- plot_grid(
 contamination
 
 if(makeFig == TRUE) ggsave(
-  "../final_figures/contamination.png",
+  "../figures/contamination.png",
   contamination,
   width = 16,
   height = 16,
@@ -678,7 +678,7 @@ print(pp)
 
 
 
-if(makeFig == TRUE) ggsave("../final_figures/AMF_rarefaction.png",
+if(makeFig == TRUE) ggsave("../figures/AMF_rarefaction.png",
        pp + theme_main, 
        width = 17, 
        height = 8.5, 
@@ -805,7 +805,7 @@ physeq_PCoA <- ordinate(physeq_norm, "PCoA", distance="bray", binary=FALSE)
  
  
  if(makeFig == TRUE)
-  ggsave("../final_figures/AMF_PCoA_all.png", 
+  ggsave("../figures/AMF_PCoA_all.png", 
          p22 + theme_main, 
          width = 17, 
        height = 17, 
@@ -1009,7 +1009,7 @@ ordination_soil <- plot_grid(
 ordination_soil
 
 if(makeFig == TRUE) ggsave(
-  "../final_figures/PCoA_soil.png",
+  "../figures/PCoA_soil.png",
   ordination_soil,
   width = 17.5,
   height = 8,
