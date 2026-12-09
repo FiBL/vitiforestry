@@ -91,7 +91,7 @@ knitr::include_graphics("../images/soil_v4.png")
 
 ```{r Dataframe adaptations, include = FALSE}
 
-soil <- read.table("../data/soil_data/Vitiforst_Salix_Soil_analysis_2023_2025.csv", sep = ",", header = TRUE)
+soil <- read.table("../data/soil/Vitiforst_Salix_Soil_analysis_2023_2025.csv", sep = ",", header = TRUE)
 
 
 
@@ -207,104 +207,85 @@ soil <- soil %>%
          B = B_AAE, 
          .keep ="unused")
 
-# only one 
+# Total C, total N and C:N were analysed only once, in 2023: the 2025 rows of the data file
+# contain a copy of the 2023 values (revision 08.12.2026). To keep C and N in the PCA,
+# the PCA and PERMANOVA use the 2023 samples only (48 samples, 12 properties).
+# Table 1 (end of this script) uses both years.
+soil_2023 <- soil %>%
+  dplyr::filter(year == "2023")
 
-soil_selected <- soil %>%
-  dplyr::select(Ntot:C_N_ratio, pH, P:Ca, Cu:B  )
+vars_pca <- c("Ntot", "Ctot", "C_N_ratio", "pH", "P", "K", "Mg", "Ca", "Cu", "Fe", "Mn", "B")
+
+soil_selected <- soil_2023 %>%
+  dplyr::select(all_of(vars_pca))
 
 # FOR PERMANOVA and for coloring the points in PCA
-env <-soil %>%
+env <- soil_2023 %>%
   dplyr::select(,Salix_row:year)
 
 
 
 ```
 
-## PERMANOVA analysis
+## PERMANOVA (Table S4)
+
+The PERMANOVA tests only the factors of the experimental design: depth (topsoil vs subsoil), vine zone (under the vines vs inter-row) and the distance to the trees (tree row vs control row, `tree_presence`). Slope position and willow row (`Salix_row`) are not tested: they only describe how the vineyard was sampled. Together they define the 6 sampling blocks (3 slope positions x 2 willow rows), each with one sampling point in the tree row and one in the control row. The blocks are used to restrict the permutations and to remove the differences between blocks, but they are not reported.
+
+The design is a split plot, so the factors are tested with two permutation schemes (Euclidean distances on the standardised properties, marginal tests):
+
+- tree presence varies between the sampling points (whole plots): whole points (with their 4 samples) are swapped between the tree row and the control row within each block. With 6 blocks there are only 2^6 = 64 permutations, all enumerated, so the smallest possible p-value is 1/64 = 0.016.
+- depth and vine zone vary within the sampling points (sub-plots): the samples are permuted within each point (999 permutations).
 
 ```{r}
-# use scaled data for both the PCA and the PERMANOVA
-
+# standardised properties, used for both the PCA and the PERMANOVA
 scaled <- scale(soil_selected)
 
-# since we are using permutations, set a seed so that the results are reproducible
-set.seed(8037)
-
-# this was my original PERMANOVA
-
-adonis2(scaled ~ depth +slope_position +Salix_row +vine_zone+  year +tree_presence , data = env,  by = "margin", method = "euclidean", permutations = 999)
-
-
-# but Claude said: "This run still permutes the samples freely, but samples from the same point at two depths, two zones and two years aren't independent."
-
-
-```
-
-```{r}
-
-## REVISION with Claude
-
-
+# sampling blocks and points (not tested; used for the permutations)
 env$block <- interaction(env$Salix_row, env$slope_position, drop = TRUE)  # 6 blocks
 env$point <- interaction(env$block, env$tree_presence, drop = TRUE)       # 12 points
 
-# Whole-point permutation needs every point's samples in the same order
-ord    <- order(env$block, env$point, env$depth, env$vine_zone, env$year)
-env    <- env[ord, ]
-soil_z <- scale(soil_selected[ord, ])
+# whole-point permutation needs every point's samples in the same order
+ord    <- order(env$block, env$point, env$depth, env$vine_zone)
+env_p  <- env[ord, ]
+soil_z <- scaled[ord, ]
 
-table(env$point)   # should be 8 for every point
+stopifnot(all(table(env_p$point) == 4))  # 2 depths x 2 vine zones per point
 
-# 2. Tree presence: swap whole points within each block ------------------
-perm_tree <- how(
-  blocks = env$block,
-  plots  = Plots(strata = env$point, type = "free"),
-  within = Within(type = "none"),
-  nperm  = 999
-)
-
+# 1. distance to the trees: swap whole points within each block (64 permutations)
+set.seed(8037)
 res_tree <- adonis2(
-  soil_z ~ block + depth + vine_zone + year + tree_presence,
-  data = env, method = "euclidean", by = "margin",
-  permutations = perm_tree
-)
+  soil_z ~ block + depth + vine_zone + tree_presence,
+  data = env_p, method = "euclidean", by = "margin",
+  permutations = how(blocks = env_p$block,
+                     plots  = Plots(strata = env_p$point, type = "free"),
+                     within = Within(type = "none"),
+                     nperm  = 999))
 
-res_tree     # read only the tree_presence row
-
-# 3. Depth, vine zone, year: permute within each point -------------------
-perm_within <- how(blocks = env$point, nperm = 999)
+# 2. depth and vine zone: permute the samples within each point
+set.seed(8037)
 res_within <- adonis2(
-  soil_z ~ point + depth + vine_zone + year,
-  data = env, method = "euclidean", by = "margin",
-  permutations = perm_within
-)
-res_within
-```
+  soil_z ~ point + depth + vine_zone,
+  data = env_p, method = "euclidean", by = "margin",
+  permutations = how(blocks = env_p$point, nperm = 999))
 
-
-```{r}
-
-tab_S4 <- rbind(
-  res_within[c("depth", "vine_zone", "year"), ],  # permuted within points
-  res_tree["tree_presence", ]                     # whole points swapped within blocks
-)
-tab_S4
-
-adonis_table <- tab_S4 %>%
+# Table S4: the three factors of the design only (block and point rows are not reported)
+adonis_table <- rbind(
+  res_within[c("depth", "vine_zone"), ],
+  res_tree["tree_presence", ]
+) %>%
   as.data.frame() %>%
   rownames_to_column("Factor") %>%
-  dplyr::select(Factor, Df, R2, F, `Pr(>F)`) %>%
-  rename(
-    `R²` = R2,
-    `p-value` = `Pr(>F)`
-  ) %>%
-  mutate(
-    `R²` = round(`R²`, 3),
-    F = round(F, 2),
-    `p-value` = round(`p-value`, 3)
-  )
+  mutate(Factor = recode(Factor,
+                         depth = "Depth (topsoil vs subsoil)",
+                         vine_zone = "Vine zone (under the vines vs inter-row)",
+                         tree_presence = "Distance to the trees (tree row vs control row)"),
+         Permutations = c("within sampling points (999)",
+                          "within sampling points (999)",
+                          "whole points within blocks (64, all)")) %>%
+  dplyr::select(Factor, Df, R2, F, p = `Pr(>F)`, Permutations) %>%
+  mutate(R2 = round(R2, 3), F = round(F, 2), p = round(p, 3))
 
-adonis_table
+knitr::kable(adonis_table)
 
 # Export
 write.csv(
@@ -314,6 +295,9 @@ write.csv(
 )
 
 ```
+
+Depth explains most of the variation in the soil properties (R2 = 43 %, p = 0.001) and the vine zone a little (R2 = 3 %, p = 0.015). The distance to the trees has no effect (R2 = 2 %, p = 0.66).
+
 
 ```{r}
 # Principal component analysis
@@ -412,9 +396,11 @@ pca_slope_position <- ggplot() +
              color = "blue") +
   geom_hline(yintercept = 0, linetype = "dotted") +
   geom_vline(xintercept = 0, linetype = "dotted") +
-  scale_colour_manual(values = color_position)+
+  # labels for the figure only; the factor levels stay up / mid / down
+  scale_colour_manual(values = color_position,
+                      labels = c(up = "upper", mid = "middle", down = "lower"))+
   coord_equal(ratio = 1, clip = "off") +
-   labs(x = coordi[1], y = coordi[2]) +
+   labs(x = coordi[1], y = coordi[2], colour = "slope position") +
   theme_bw() +
   theme(panel.grid.major = element_blank(),
         panel.grid.minor = element_blank())+
@@ -451,7 +437,7 @@ pca_soil <- plot_grid(
 pca_soil
 
 if(makeFig == TRUE) ggsave(
-  "../final_figures/pca.png",
+  "../figures/pca.png",
   pca_soil,
   width = 18,
   height = 12,
@@ -465,17 +451,18 @@ if(makeFig == TRUE) ggsave(
 
 
 ```{r}
-soil_top <- soil %>%
+# same samples (2023) and 12 properties as the main PCA
+soil_top <- soil_2023 %>%
   dplyr::filter(depth =="topsoil")
 
-soil_sub <- soil %>%
+soil_sub <- soil_2023 %>%
   dplyr::filter(depth =="subsoil")
 
 top_selected <- soil_top %>%
-  dplyr::select(Ntot:C_N_ratio, pH, P:Ca, Cu:B  )
+  dplyr::select(all_of(vars_pca))
 
 sub_selected <- soil_sub %>%
-  dplyr::select(Ntot:C_N_ratio, pH, P:Ca, Cu:B  )
+  dplyr::select(all_of(vars_pca))
 
 # FOR PERMANOVA and for coloring the points in PCA
 env_top <-soil_top %>%
@@ -669,7 +656,7 @@ pca_supplemental <- plot_grid(
 pca_supplemental
 
 if(makeFig == TRUE) ggsave(
-  "../final_figures/pca_supplemental.png",
+  "../figures/pca_supplemental.png",
   pca_supplemental,
   width = 16.5,
   height = 8,
@@ -680,3 +667,316 @@ if(makeFig == TRUE) ggsave(
 ```
 
 
+
+
+## Table 1: topsoil properties under the vines, tree row vs. control (revision 08.12.2026)
+
+Table modelled on Table 1 of Janoueix et al. (2026, Plant Soil): soil variables in rows,
+conditions in columns, mean ± SD with letters for significant differences.
+
+Subset: topsoil (0–25 cm) of the rootstock zone (under the vines), the zone closest to
+Janoueix's bulk soil "within the vine row". Both sampling years (2023 and 2025) are kept.
+Each cell is n = 6 (one sample per sampling point), as in Janoueix.
+
+Statistics: two-way linear mixed model per variable, as for physiology:
+`y ~ tree_presence * year + (1 | block) + (1 | point)`.
+block = Salix row x slope position (6 blocks, each with a tree and a control point);
+point = block x tree presence (12 sampling points, each sampled in 2023 and 2025, so the
+point random effect accounts for the repeated sampling of the same spot).
+Type III ANOVA with Satterthwaite df (lmerTest), then tree row vs. control within each year (emmeans).
+If the residuals are not normal (Shapiro-Wilk p < 0.05) the model is refitted on log scale.
+
+Exception: total C and N (and so C:N) were analysed only once, in 2023. In the data file the
+2025 rows contain a copy of the 2023 values, so they must not be used. For these three variables
+only the 2023 samples are analysed, with a one-way model `y ~ tree_presence + (1 | block)`
+(one sample per point, so the point is the residual level).
+
+```{r table1_soil, message = FALSE, warning = FALSE}
+library(lmerTest)   # lmer() with Satterthwaite df
+library(emmeans)
+library(flextable)
+library(officer)
+emm_options(lmer.df = "satterthwaite")
+
+# variables shown in Table 1 (the 12 properties of the PCA), with labels, units and decimals
+# !! units of the extractable elements to be checked against the lab report
+table1_vars <- tribble(
+  ~var,        ~label,      ~unit,     ~group,                       ~dec,
+  "Ctot",      "Total C",   "%",       "Carbon, nitrogen and pH",    2,
+  "Ntot",      "Total N",   "%",       "Carbon, nitrogen and pH",    3,
+  "C_N_ratio", "C:N ratio", "",        "Carbon, nitrogen and pH",    1,
+  "pH",        "pH",        "",        "Carbon, nitrogen and pH",    2,
+  "P",         "P",         "mg kg⁻¹", "Water-extractable (H₂O)",    2,
+  "K",         "K",         "mg kg⁻¹", "Water-extractable (H₂O)",    1,
+  "Mg",        "Mg",        "mg kg⁻¹", "Water-extractable (H₂O)",    2,
+  "Ca",        "Ca",        "mg kg⁻¹", "Water-extractable (H₂O)",    1,
+  "Cu",        "Cu",        "mg kg⁻¹", "AAE-extractable",            1,
+  "Fe",        "Fe",        "mg kg⁻¹", "AAE-extractable",            0,
+  "Mn",        "Mn",        "mg kg⁻¹", "AAE-extractable",            0,
+  "B",         "B",         "mg kg⁻¹", "AAE-extractable",            2
+)
+
+soil_t1 <- soil %>%
+  dplyr::filter(depth == "topsoil", vine_zone == "rootstock") %>%
+  mutate(block = interaction(Salix_row, slope_position, drop = TRUE),
+         point = interaction(block, tree_presence, drop = TRUE),
+         tree_presence = factor(tree_presence, levels = c("tree", "no tree")),
+         year = droplevels(year))
+
+table(soil_t1$tree_presence, soil_t1$year)   # should be 6 in every cell
+
+# analysed only in 2023: the 2025 values in the data file are copies of 2023
+vars_2023_only <- c("Ctot", "Ntot", "C_N_ratio")
+
+fit_table1 <- function(v) {
+  d <- soil_t1 %>% mutate(y = .data[[v]])
+  if (v %in% vars_2023_only) {
+    d <- d %>% dplyr::filter(year == "2023") %>% mutate(year = droplevels(year))
+    form <- y ~ tree_presence + (1 | block)
+  } else {
+    form <- y ~ tree_presence * year + (1 | block) + (1 | point)
+  }
+  m <- lmer(form, data = d)
+  transf <- "none"
+  if (shapiro.test(residuals(m))$p.value < 0.05) {
+    m <- lmer(update(form, log(.) ~ .), data = d)
+    transf <- "log"
+  }
+  aov_m <- anova(m) %>%   # type III, Satterthwaite
+    as.data.frame() %>%
+    rownames_to_column("term") %>%
+    mutate(term = recode(term, tree_presence = "tree", `tree_presence:year` = "tree_x_year"))
+  # the 2023-only variables have no year in the model: add a year column so that the output has the same shape
+  emm <- if (v %in% vars_2023_only) emmeans(m, ~ tree_presence) else emmeans(m, ~ tree_presence | year)
+  add_year <- function(df) if (v %in% vars_2023_only) mutate(df, year = factor("2023")) else df
+  letters_df <- multcomp::cld(emm, Letters = letters, adjust = "none") %>%  # only 2 groups per year
+    as.data.frame() %>% add_year() %>%
+    mutate(.group = gsub("\\s+", "", .group)) %>%
+    dplyr::select(tree_presence, year, .group)
+  contr <- pairs(emm) %>% as.data.frame() %>% add_year() %>%
+    dplyr::select(year, t.ratio, df, p.value)
+  list(
+    letters = letters_df %>% mutate(var = v),
+    tests = tibble(var = v, transformation = transf) %>%
+      bind_cols(aov_m %>%
+                  dplyr::select(term, NumDF, DenDF, F = `F value`, p = `Pr(>F)`) %>%
+                  pivot_wider(names_from = term, values_from = c(NumDF, DenDF, F, p),
+                              names_glue = "{.value}_{term}")) %>%
+      bind_cols(contr %>%
+                  pivot_wider(names_from = year, values_from = c(t.ratio, df, p.value),
+                              names_glue = "{.value}_tree_vs_control_{year}"))
+  )
+}
+
+table1_fits  <- map(table1_vars$var, fit_table1)
+table1_tests <- map_dfr(table1_fits, "tests")
+table1_lett  <- map_dfr(table1_fits, "letters")
+
+# mean ± SD of the raw values (without the copied 2025 values of C and N)
+table1_long <- soil_t1 %>%
+  pivot_longer(all_of(table1_vars$var), names_to = "var") %>%
+  dplyr::filter(!(var %in% vars_2023_only & year == "2025")) %>%
+  group_by(var, year, tree_presence) %>%
+  summarise(mean = mean(value), sd = sd(value), n = n(), .groups = "drop") %>%
+  left_join(table1_lett, by = c("var", "year", "tree_presence")) %>%
+  left_join(table1_vars, by = "var") %>%
+  rowwise() %>%
+  mutate(cell = paste0(formatC(mean, format = "f", digits = dec), " ± ",
+                       formatC(sd,   format = "f", digits = dec), " ", .group)) %>%
+  ungroup()
+
+stopifnot(all(table1_long$n == 6))
+
+# "–" for terms not in the model (year and tree × year of the 2023-only variables)
+format_p <- function(p) case_when(is.na(p) ~ "–",
+                                  p < 0.001 ~ "< 0.001",
+                                  TRUE ~ sprintf("%.3f", p))
+
+table1 <- table1_long %>%
+  mutate(column = paste(year, tree_presence, sep = "_")) %>%
+  dplyr::select(group, label, unit, var, column, cell) %>%
+  pivot_wider(names_from = column, values_from = cell, values_fill = "–") %>%  # "–" = not measured
+  left_join(table1_tests %>% dplyr::select(var, p_tree, p_year, p_tree_x_year), by = "var") %>%
+  mutate(Variable = ifelse(unit == "", label, paste0(label, " (", unit, ")"))) %>%
+  arrange(match(var, table1_vars$var)) %>%
+  transmute(Group = group, Variable,
+            `2023 tree row` = `2023_tree`, `2023 control` = `2023_no tree`,
+            `2025 tree row` = `2025_tree`, `2025 control` = `2025_no tree`,
+            `p tree` = format_p(p_tree), `p year` = format_p(p_year),
+            `p tree × year` = format_p(p_tree_x_year),
+            # numeric p values, used to put significant ones in bold in the Word table
+            p_tree, p_year, p_tree_x_year)
+
+# printed in the PDF with plain-text units: pdflatex cannot print ⁻ (U+207B) or ₂ (U+2082)
+table1 %>%
+  dplyr::select(-Group, -(p_tree:p_tree_x_year)) %>%
+  mutate(Variable = Variable %>% str_replace_all("⁻¹", "-1") %>% str_replace_all("₂", "2"))
+table1_tests %>% mutate(across(where(is.numeric), ~ signif(.x, 3)))
+
+# CSV versions for Excel (the journal wants tables in Excel format);
+# write_excel_csv adds a BOM so that Excel shows ± and ⁻¹ correctly
+write_excel_csv(table1 %>% dplyr::select(-(p_tree:p_tree_x_year)),
+                "../results/Table_1_soil_properties.csv")
+write_excel_csv(table1_tests %>% left_join(table1_vars %>% dplyr::select(var, label), by = "var") %>%
+                  relocate(label, .after = var),
+                "../results/Table_1_soil_statistics.csv")
+```
+
+```{r table1_soil_word, include = FALSE}
+## Word versions, formatted for OENO One (author guidelines, September 2025):
+## Times New Roman 10 pt, text centred, no colours, title above the table (apply Heading 5
+## in the manuscript), footnote below the table (Heading 7), bold explained in the footnote.
+## 1) Table 1 for the main text: mean ± SD and letters, without p values
+## 2) Supplementary Table S5: the statistics of the mixed models
+
+journal_style <- function(ft) {
+  ft %>%
+    theme_box() %>%
+    bold(part = "header") %>%
+    italic(i = ~ !is.na(Group), part = "body") %>%   # group rows (e.g. "Water-extractable")
+    align(align = "center", part = "all") %>%
+    font(fontname = "Times New Roman", part = "all") %>%
+    fontsize(size = 10, part = "all")
+}
+
+txt        <- fp_text(font.family = "Times New Roman", font.size = 10)
+txt_bold   <- update(txt, bold = TRUE)
+txt_italic <- update(txt, italic = TRUE)
+
+# variables refitted on log scale, e.g. "Total N, P and Cu were log-transformed."
+log_labels <- table1_vars$label[table1_vars$var %in% table1_tests$var[table1_tests$transformation == "log"]]
+log_note <- if (length(log_labels) == 0) "" else
+  paste0(paste(head(log_labels, -1), collapse = ", "),
+         if (length(log_labels) > 1) " and " else "", tail(log_labels, 1),
+         if (length(log_labels) > 1) " were" else " was", " log-transformed.")
+
+a4_portrait  <- prop_section(page_size = page_size(orient = "portrait", width = 8.27, height = 11.69),
+                             page_margins = page_mar(top = 0.95, bottom = 0.75, left = 0.79, right = 0.98))
+a4_landscape <- prop_section(page_size = page_size(orient = "landscape", width = 11.69, height = 8.27),
+                             page_margins = page_mar(top = 0.79, bottom = 0.79, left = 0.79, right = 0.79))
+
+### 1) Table 1, main text ------------------------------------------------------
+table1_ft <- table1 %>%
+  as_grouped_data(groups = "Group") %>%
+  as_flextable(hide_grouplabel = TRUE,
+               col_keys = c("Variable", "2023 tree row", "2023 control",
+                            "2025 tree row", "2025 control")) %>%
+  set_header_labels(`2023 tree row` = "Tree row", `2023 control` = "Control",
+                    `2025 tree row` = "Tree row", `2025 control` = "Control") %>%
+  add_header_row(values = c("", "2023", "2025"), colwidths = c(1, 2, 2)) %>%
+  journal_style() %>%
+  width(j = 1, width = 1.5) %>%
+  width(j = 2:5, width = 1.25)
+
+read_docx() %>%
+  body_set_default_section(a4_portrait) %>%
+  body_add_fpar(fpar(
+    ftext("Table 1. ", txt_bold),
+    ftext("Physicochemical properties of the topsoil (0–25 cm) sampled under the vines (rootstock zone) within the ", txt),
+    ftext("Salix", txt_italic),
+    ftext(" tree row and in a control vine row in 2023 and 2025. Means (± SD) are indicated (n = 6).", txt)
+  )) %>%
+  body_add_flextable(table1_ft, align = "center") %>%
+  body_add_fpar(fpar(
+    ftext(paste("Within each year, different letters indicate a significant difference between the tree row",
+                "and the control (linear mixed models, p < 0.05; statistics in Supplementary Table S5).",
+                "–, not measured: total C and N were analysed only in 2023.",
+                "AAE, ammonium acetate EDTA extraction."), txt)
+  )) %>%
+  print(target = "../manuscript/Table_1_soil_properties.docx")
+
+### 2) Supplementary Table S5, statistics -------------------------------------
+format_df <- function(numdf, dendf) ifelse(is.na(dendf), "–", sprintf("%d, %.1f", as.integer(numdf), dendf))
+format_F  <- function(f) ifelse(is.na(f), "–", sprintf("%.2f", f))
+
+tableS5 <- table1_tests %>%
+  left_join(table1_vars, by = "var") %>%
+  arrange(match(var, table1_vars$var)) %>%
+  transmute(
+    Group = group,
+    Variable = ifelse(unit == "", label, paste0(label, " (", unit, ")")),
+    F_tree = format_F(F_tree),           df_tree = format_df(NumDF_tree, DenDF_tree),
+    pf_tree = format_p(p_tree),
+    F_year = format_F(F_year),           df_year = format_df(NumDF_year, DenDF_year),
+    pf_year = format_p(p_year),
+    F_int  = format_F(F_tree_x_year),    df_int  = format_df(NumDF_tree_x_year, DenDF_tree_x_year),
+    pf_int  = format_p(p_tree_x_year),
+    pf_2023 = format_p(p.value_tree_vs_control_2023),
+    pf_2025 = format_p(p.value_tree_vs_control_2025),
+    # numeric p values, used to put significant ones in bold
+    p_tree, p_year, p_int = p_tree_x_year,
+    p_2023 = p.value_tree_vs_control_2023, p_2025 = p.value_tree_vs_control_2025
+  )
+
+tableS5_ft <- tableS5 %>%
+  as_grouped_data(groups = "Group") %>%
+  as_flextable(hide_grouplabel = TRUE,
+               col_keys = c("Variable", "F_tree", "df_tree", "pf_tree", "F_year", "df_year", "pf_year",
+                            "F_int", "df_int", "pf_int", "pf_2023", "pf_2025")) %>%
+  set_header_labels(F_tree = "F", df_tree = "df", pf_tree = "p",
+                    F_year = "F", df_year = "df", pf_year = "p",
+                    F_int  = "F", df_int  = "df", pf_int  = "p",
+                    pf_2023 = "2023", pf_2025 = "2025") %>%
+  add_header_row(values = c("", "Tree", "Year", "Tree × Year", "Tree row vs. control (p)"),
+                 colwidths = c(1, 3, 3, 3, 2)) %>%
+  journal_style() %>%
+  bold(i = ~ !is.na(p_tree) & p_tree < 0.05, j = "pf_tree") %>%
+  bold(i = ~ !is.na(p_year) & p_year < 0.05, j = "pf_year") %>%
+  bold(i = ~ !is.na(p_int)  & p_int  < 0.05, j = "pf_int") %>%
+  bold(i = ~ !is.na(p_2023) & p_2023 < 0.05, j = "pf_2023") %>%
+  bold(i = ~ !is.na(p_2025) & p_2025 < 0.05, j = "pf_2025") %>%
+  width(j = 1, width = 1.5) %>%
+  width(j = c(2, 5, 8), width = 0.6) %>%
+  width(j = c(3, 6, 9), width = 0.75) %>%
+  width(j = c(4, 7, 10, 11, 12), width = 0.7)
+
+read_docx() %>%
+  body_set_default_section(a4_landscape) %>%
+  body_add_fpar(fpar(
+    ftext("Table S5. ", txt_bold),
+    ftext(paste("Effects of tree presence, sampling year and their interaction on the physicochemical",
+                "properties of the topsoil under the vines (Table 1): type III analysis of variance",
+                "(Satterthwaite's method) of linear mixed models."), txt)
+  )) %>%
+  body_add_flextable(tableS5_ft, align = "center") %>%
+  body_add_fpar(fpar(
+    ftext(paste("Models: variable ~ tree presence × year + (1 | block) + (1 | sampling point), fitted by REML",
+                "with lme4 and lmerTest. Block: "), txt),
+    ftext("Salix", txt_italic),
+    ftext(paste(" row × slope position (6 blocks, each with one sampling point",
+                "in the tree row and one in the control row); each sampling point was sampled in 2023 and 2025.",
+                "Total C and N were analysed only in 2023: for total C, total N and C:N ratio the model was",
+                "variable ~ tree presence + (1 | block) (–, not applicable).", log_note,
+                "df, numerator and denominator degrees of freedom. Tree row vs. control: comparison of the",
+                "estimated marginal means within each year (emmeans).",
+                "p values < 0.05 are shown in bold. AAE, ammonium acetate EDTA extraction."), txt)
+  )) %>%
+  print(target = "../manuscript/Table_S5_soil_properties_mixed_models.docx")
+```
+
+
+## Revision notes (08.12.2026)
+
+This script was revised with the help of Claude Code (version 2.1.339, model Claude Opus 5.5, Anthropic).
+The full conversation is in `working_with_claude_soil.pdf`.
+
+- **Total C and N were analysed only once (2023).** In `Vitiforst_Salix_Soil_analysis_2023_2025.csv` the 2025 values of `n_prozent`, `c_prozent` and `c_n` are copies of the 2023 values, so they are never used as 2025 data. The data file itself was not changed.
+- **PCA and PERMANOVA:** to keep C and N, they now use the 2023 samples only (48 samples, 12 properties; `soil_2023`, `vars_pca`), and `year` was removed from the PERMANOVA. This also applies to the topsoil and subsoil PCAs (Figure S4). The conclusions did not change: depth explains most of the variation (R² = 0.43), vine zone a little (R² = 0.03, p = 0.020), and tree presence has no effect (p = 0.662). PC1 (53.7 %) separates the depths, PC2 (19.4 %) the slope positions.
+- **New Table 1** (chunks `table1_soil` and `table1_soil_word`), modelled on Table 1 of Janoueix et al. (2026, Plant Soil): mean ± SD of the 12 properties in the tree row and the control row. Subset: topsoil, rootstock zone (the zone closest to Janoueix's bulk soil "within the vine row"), both years (n = 6 per cell), to keep more power.
+- **Statistics for Table 1:** one linear mixed model per variable, `y ~ tree_presence * year + (1 | block) + (1 | point)`, type III ANOVA (Satterthwaite), as for physiology. `block` (Salix row × slope position) pairs the tree and control points; `point` accounts for the same spot being sampled in 2023 and 2025. For total C, total N and C:N (2023 only): `y ~ tree_presence + (1 | block)`. Variables with non-normal residuals (Shapiro-Wilk p < 0.05) were log-transformed. Letters compare tree row and control within each year. Result: no tree effect for any property; a year effect for most of them; a tree × year interaction only for Cu.
+- **Outputs:** `../manuscript/Table_1_soil_properties.docx` (main text: mean ± SD and letters, no p values), `../manuscript/Table_S5_soil_properties_mixed_models.docx` (supplementary: F, df and p of the mixed models, and tree row vs. control within each year), `../results/Table_1_soil_properties.csv` (for Excel) and `../results/Table_1_soil_statistics.csv` (all test statistics). The Word tables follow the OENO One author guidelines: Times New Roman 10 pt, text centred, title above and footnote below the table.
+- **Knitting to PDF:** the Table 1 printed in the PDF uses "mg kg-1", because pdflatex cannot print the superscript minus (Unicode U+207B).
+- **Still to check:** the units of the extractable elements (assumed mg kg$^{-1}$), and whether total C includes carbonate C (calcareous soil, pH 7.3–7.7), which matters when comparing with soil organic C in Janoueix et al.
+
+The author of the script (Natacha Bodenhausen) made the decisions on the subset, the models and the use of the 2023 data.
+
+
+## Revision notes (09.12.2026)
+
+This script was revised with the help of Claude Code (model Claude Opus 5.5, Anthropic).
+
+- **PERMANOVA simplified (Table S4):** only the factors of the experimental design are tested: depth, vine zone and distance to the trees (tree row vs control row). Slope position and willow row are no longer tested (the first, free-permutation PERMANOVA with `slope_position` and `Salix_row` was removed), because they only describe how the vineyard was sampled; they define the 6 sampling blocks, which are used to restrict the permutations but are not reported. Decision of the author (Natacha Bodenhausen).
+- The permutation schemes are unchanged: tree presence by swapping whole sampling points within blocks (64 permutations, all enumerated, so the smallest possible p-value is 0.016); depth and vine zone by permuting samples within points. A seed is now set before each test. Results: depth R² = 0.43 (p = 0.001), vine zone R² = 0.03 (p = 0.015, before 0.020 because of the new seed), distance to the trees R² = 0.02 (p = 0.66).
+- `env` is no longer reordered in place (the reordered copy is `env_p`); the PCA colours were and are matched by sample name, so the figures do not change.
+- The PCA plots (Figures 6 and S4) are kept to describe the data; PC2 still separates the slope positions, but this is not tested.
+- `results/Supplementary_PERMANOVA.csv` now has explicit factor names and a column with the permutation scheme.

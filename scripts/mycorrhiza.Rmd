@@ -1091,10 +1091,9 @@ physeq_soil
 
 ### PERMANOVA: design
 
-The soil samples come from 6 blocks (3 slope positions x 2 willow rows, variable `location`). In each block, there is one sample at each of the 5 positions relative to the tree row (willow in the tree row, grapevine in the tree row, grapevine 1, 3 and 5 rows away). This is a randomised complete block design, which has two consequences for the PERMANOVA:
+The PERMANOVA tests only the factor of the experimental design: the position relative to the trees. Slope position and willow row are not tested: they only describe how the vineyard was sampled. Together they define the 6 sampling blocks (3 slope positions x 2 willow rows, variable `location`). In each block, there is one sample at each of the 5 positions relative to the tree row (willow in the tree row, grapevine in the tree row, grapevine 1, 3 and 5 rows away). This is a randomised complete block design, so the position is tested within blocks: we remove the block effect and permute the samples only within each block (`how(blocks = location)`), which compares samples from the same block, like a paired test. The blocks are not reported.
 
-- the effect of the position relative to the tree is tested within blocks: we remove the block effect and permute the samples only within each block (`how(blocks = location)`), which compares samples from the same block, like a paired test.
-- slope position and willow row are properties of the blocks, not of the samples: there are only 2 blocks per slope position. Testing them with free permutation of the 30 samples treats the 10 samples of a slope position as independent replicates (pseudo-replication) and gives too small p-values. The correct test permutes whole blocks; with 6 blocks there are only 720 permutations, and the smallest p-value that can be obtained for the slope position is 48/720 = 0.067. So we report the slope effect as an effect size (R2) together with both p-values.
+The position is tested twice: with all the soil samples (5 positions), and with the grapevine soils only (4 distances), because the willow soil differs from the grapevine soils both in its host and in its position.
 
 All tests use Bray-Curtis dissimilarities on the relative abundances of the Glomeromycota OTUs.
 
@@ -1131,51 +1130,20 @@ permanova_soil <- function(phy_soil, nperm = 9999) {
                              droplevels(env[vine, ]),
                              "Distance to the tree (grapevine soil only)")
 
-  # 3. slope position and willow row, free permutation of samples
-  set.seed(8037)
-  a_free <- adonis2(d ~ Slope_Position + salix_row, data = env,
-                    by = "margin", permutations = nperm)
-
-  # 4. same terms, permutation of whole blocks (complete enumeration, 720)
-  h_block <- how(within = Within(type = "none"),
-                 plots = Plots(strata = env$location, type = "free"),
-                 nperm = 999)  # > 720, so all permutations are enumerated
-  a_slope_block <- adonis2(d ~ Slope_Position, data = env, permutations = h_block)
-  a_row_block   <- adonis2(d ~ salix_row, data = env, permutations = h_block)
-
-  t_block <- tibble(
-    Term = c("Slope position", "Willow row"),
-    Test = "free permutation of samples",
-    n = nrow(env),
-    Df = a_free$Df[1:2],
-    R2 = a_free$R2[1:2],
-    F = a_free$F[1:2],
-    p = a_free$`Pr(>F)`[1:2]) %>%
-    bind_rows(tibble(
-      Term = c("Slope position", "Willow row"),
-      Test = "permutation of whole blocks",
-      n = nrow(env),
-      Df = c(a_slope_block$Df[1], a_row_block$Df[1]),
-      R2 = c(a_slope_block$R2[1], a_row_block$R2[1]),
-      F = c(a_slope_block$F[1], a_row_block$F[1]),
-      p = c(a_slope_block$`Pr(>F)`[1], a_row_block$`Pr(>F)`[1])))
-
-  # 5. homogeneity of multivariate dispersion (assumption of PERMANOVA)
-  set.seed(8037)
-  disp_slope <- permutest(betadisper(d, env$Slope_Position), permutations = 999)
+  # 3. homogeneity of multivariate dispersion between positions (assumption of PERMANOVA)
   set.seed(8037)
   disp_position <- permutest(betadisper(d, env$Sample_Category_Lab), permutations = 999)
 
   t_disp <- tibble(
-    Term = c("Dispersion: slope position", "Dispersion: position relative to the tree"),
+    Term = "Dispersion: position relative to the tree",
     Test = "betadisper, free permutation",
     n = nrow(env),
-    Df = c(disp_slope$tab$Df[1], disp_position$tab$Df[1]),
+    Df = disp_position$tab$Df[1],
     R2 = NA_real_,
-    F = c(disp_slope$tab$F[1], disp_position$tab$F[1]),
-    p = c(disp_slope$tab$`Pr(>F)`[1], disp_position$tab$`Pr(>F)`[1]))
+    F = disp_position$tab$F[1],
+    p = disp_position$tab$`Pr(>F)`[1])
 
-  bind_rows(t_position, t_distance, t_block, t_disp)
+  bind_rows(t_position, t_distance, t_disp)
 }
 
 permanova_table <- permanova_soil(physeq_soil)
@@ -1206,20 +1174,11 @@ fmt_num <- function(x, d) ifelse(is.na(x), "–", formatC(x, digits = d, format 
 tab_S6 <- permanova_table %>%
   mutate(
     Section = if_else(grepl("^Dispersion", Term), "dispersion", "permanova"),
-    Term = Term %>%
-      sub("^Dispersion: slope", "Slope", .) %>%
-      sub("^Dispersion: position", "Position", .),
+    Term = sub("^Dispersion: position", "Position", Term),
     Test = recode(Test,
                   "permutations within blocks"   = "Within blocks",
-                  "free permutation of samples"  = "Samples",
-                  "permutation of whole blocks"  = "Whole blocks",
                   "betadisper, free permutation" = "Samples")
   ) %>%
-  # keep the two tests of the same factor next to each other
-  arrange(Section == "dispersion",
-          factor(Term, levels = c("Position relative to the tree",
-                                  "Distance to the tree (grapevine soil only)",
-                                  "Slope position", "Willow row"))) %>%
   mutate(p_num = p,
          R2 = fmt_num(R2, 3),
          F = fmt_num(F, 2),
@@ -1276,8 +1235,8 @@ doc_S6 <- read_docx() %>%
   body_add_fpar(fpar(
     ftext("Table S6. ", txt_bold),
     ftext(paste("Permutational multivariate analysis of variance (PERMANOVA) of the arbuscular",
-                "mycorrhizal fungal (AMF) communities in the rhizosphere soil: effects of the",
-                "position relative to the trees, the slope position and the willow row."), txt)
+                "mycorrhizal fungal (AMF) communities in the rhizosphere soil: effect of the",
+                "position relative to the trees."), txt)
   )) %>%
   body_add_par("") %>%
   body_add_flextable(ft_S6, align = "left") %>%
@@ -1287,13 +1246,11 @@ doc_S6 <- read_docx() %>%
                 "The 30 soil samples come from six blocks (three slope positions × two willow rows);",
                 "each block contains one sample of willow rhizosphere soil in the tree row and one",
                 "sample of grapevine rhizosphere soil in the tree row and 1, 3 and 5 rows away from",
-                "it. Within blocks: distance-based redundancy analysis with block as conditioning",
-                "variable, 9,999 permutations restricted within blocks. Samples: PERMANOVA with",
-                "marginal tests of slope position and willow row, 9,999 free permutations of the",
-                "samples. Whole blocks: permutation of the six blocks (complete enumeration of the",
-                "720 permutations); with two blocks per slope position, the smallest attainable p",
-                "value for slope position is 0.067. Homogeneity of multivariate dispersion:",
-                "betadisper, 999 permutations. Df, degrees of freedom; R"), txt_note),
+                "it. The position was tested with all the soil samples and with the grapevine",
+                "soils only, by distance-based redundancy analysis with block as conditioning",
+                "variable and 9,999 permutations restricted within blocks. Homogeneity of",
+                "multivariate dispersion: betadisper, 999 free permutations. Df, degrees of",
+                "freedom; R"), txt_note),
     ftext("2", txt_note_sup),
     ftext(paste(", proportion of variance explained; F, pseudo-F statistic.",
                 "p values < 0.05 are shown in bold."), txt_note)
@@ -1304,15 +1261,14 @@ print(doc_S6, target = "../manuscript/Table_S6_soil_fungi_PERMANOVA.docx")
 
 Interpretation:
 
-- Position relative to the tree: no effect on the AMF communities, neither with all the soil samples (R2 = 11 %, p = 0.63) nor among the grapevine soils only (p = 0.66).
-- Slope position: largest effect (R2 = 18 %), and the dispersion is similar between groups, so the PERMANOVA result is not due to differences in dispersion. However, with only two blocks per slope position, this effect cannot be separated from the differences between blocks: p < 0.001 with free permutation of the samples, but p = 0.067 (the smallest possible value) with permutation of whole blocks. In the manuscript, we should describe it as the strongest spatial pattern rather than as a highly significant effect.
-- Willow row: small effect (R2 = 5 %, p = 0.07 with free permutation, p = 0.80 with permutation of whole blocks).
+- Position relative to the tree: no effect on the AMF communities, neither with all the soil samples (R2 = 11 %, p = 0.63) nor among the grapevine soils only (p = 0.66). The dispersion does not differ between positions.
+- Slope position is not tested (it is not a factor of the design), but the PCoA shows that the samples are structured by slope position (Figure 8B). This can be described, not tested.
 
 \newpage
 
 ## Figure 8: PCoA of the AMF in the soil samples
 
-Both panels show the same ordination (Glomeromycota OTUs, Bray-Curtis), coloured by position relative to the tree (A) or by slope position (B). The two panels use the same axis limits, so they can be compared directly.
+Both panels show the same ordination (Glomeromycota OTUs, Bray-Curtis), coloured by position relative to the tree (A) or by slope position (B). The two panels use the same axis limits, so they can be compared directly. Panel B describes the data; the slope position is not tested.
 
 
 ```{r}
@@ -1455,13 +1411,14 @@ This script was revised with the help of Claude Code (model Claude Opus 5.5, Ant
 - Beta diversity simplified to two analyses:
     1. PCoA of all the samples with all the OTUs, including the plant DNA (`physeq_all_norm`; Figure S7, `figures/PCoA_all_samples.png`, replaces `AMF_PCoA_all.png`). It shows the willow contamination: the eight contaminated grapevine root samples (labelled) group with the willow roots or lie between them and the other grapevine roots. With only the fungal or only the AMF OTUs, they do not group with the willow roots. PCo1 explains 26.3 %, as in the manuscript.
     2. PCoA (Figure 8) and PERMANOVA (Table S6) of the soil samples with only the Glomeromycota OTUs (AMF), instead of all Fungi. Table S6 now has a single set of columns. The root PERMANOVA and the root PCoA (`Vitiforst_AMF_PCoA_root.png`) were removed.
-- New AMF results (soil): no effect of the position relative to the tree (R2 = 11 %, p = 0.63) or of the distance to the tree among the grapevine soils (p = 0.66); slope position has the largest effect (R2 = 17.9 %; p < 0.001 with free permutation of the samples, p = 0.067 with permutation of whole blocks); willow row R2 = 4.7 % (p = 0.07 and 0.80); homogeneous dispersion. PCoA axes 17.0 % and 13.8 %.
+- New AMF results (soil): no effect of the position relative to the tree (R2 = 11 %, p = 0.63) or of the distance to the tree among the grapevine soils (p = 0.66); homogeneous dispersion between positions. The samples are structured by slope position on the PCoA (Figure 8B), which is described but not tested (see below). PCoA axes 17.0 % and 13.8 %.
 - To update in the manuscript:
-    - Results, soil AMF: p = 0.306 and 13.7 % (all Fungi, before the revision) become p = 0.63 and 17.9 % (AMF); report that the p-value of the slope position depends on the permutation scheme.
+    - Results, soil AMF: p = 0.306 (all Fungi, before the revision) becomes R2 = 11 %, p = 0.63 (AMF; grapevine soils only p = 0.66); the slope position (13.7 %, p = 0.001) is no longer tested, only described from Figure 8B. The heading "Slope position, not tree proximity, structure the soil AMF communities" and the Figure 8 title must be reworded.
     - Results, willow contamination: "Figure 5B" should be "Figure 7B", "two rows" should be "three rows", and Figure 7C can be cited (less grapevine DNA in the contaminated samples). Figure 8 is cited as "Figure 6".
     - Methods: the PCoA and PERMANOVA of the soil use only the Glomeromycota OTUs; the PCoA of all the samples uses all the OTUs.
     - Figure S2B: 3 rows instead of 2 rows.
 - Control samples (new section "Control samples", `figures/controls.png`): number of sequences of the 10 controls compared with the field samples, phylum composition of each control, dominant OTU of each control and its abundance in the field samples. PCR blanks: 22 and 30 sequences; positive controls: AMF and a plant OTU of the inoculum; negative controls: 49 to 31,801 sequences, each dominated by one contaminant OTU (e.g. *Malassezia*) that is rare in the field samples (at most 4.2 %). The AMF of the inoculum found in the grapevine roots (ZOTU68, ZOTU2185) are not cross-contamination from the positive control, because the plant OTU of the inoculum is absent from the field samples. No OTU needs to be removed.
+- AMF PERMANOVA simplified (Table S6): only the factor of the design, the position relative to the trees, is tested (all soils, and grapevine soils only), with permutations within blocks. Slope position and willow row are no longer tested (free permutation and permutation of whole blocks removed, as well as the dispersion test for slope position), because they only describe how the vineyard was sampled; they define the blocks. Decision of the author (Natacha Bodenhausen), as for the soil properties. Figure 8B is kept to describe the data.
 - The old figures `figures/AMF_PCoA_all.png` and `figures/Vitiforst_AMF_PCoA_root.png` are no longer produced and can be deleted.
 
 
