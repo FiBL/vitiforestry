@@ -53,16 +53,28 @@ color_otu <- c(
   "Salix"      =    "#01665E",
   "Vine"  =       "#80CDC1")
 
+# common names used in the figures and tables (the data use Salix and Vine)
+species_labels <- c(
+  "Salix" = "Willow",
+  "Vine"  = "Grapevine")
+
+habitat_labels <- c(
+  "Root_Salix" = "Willow roots",
+  "Root_Vine"  = "Grapevine roots",
+  "Soil_Salix" = "Willow rhizosphere soil",
+  "Soil_Vine"  = "Grapevine rhizosphere soil")
+
 # position relative to the tree row, ordered by distance to the trees
 # (Tree = Salix samples in the tree row; the other levels are vine samples)
+# note: the level "2_Row" is the vine row 3 rows away from the trees
 position_levels <- c("Tree", "At_Tree", "1_Row", "2_Row", "No_Tree")
 
 position_labels <- c(
-  "Tree"    = "Salix, tree row",
-  "At_Tree" = "Vine, tree row",
-  "1_Row"   = "Vine, 1 row away",
-  "2_Row"   = "Vine, 2 rows away",
-  "No_Tree" = "Vine, 5 rows away")
+  "Tree"    = "Willow, tree row",
+  "At_Tree" = "Grapevine, tree row",
+  "1_Row"   = "Grapevine, 1 row away",
+  "2_Row"   = "Grapevine, 3 rows away",
+  "No_Tree" = "Grapevine, 5 rows away")
 
 # Salix in the same teal as above, vines from dark (close) to light (far)
 color_position <- c(
@@ -83,6 +95,13 @@ color_slope <- c(
 
 makeFig <- TRUE
 ```
+
+
+
+```{r fig-sampling-point, echo=FALSE, fig.cap="Sampling point", out.width="75%", fig.align="center"}
+knitr::include_graphics("../images/Microbiome_v4.png")
+```
+
 
 
 
@@ -129,6 +148,10 @@ sample_table <- sample_table %>% column_to_rownames("jean_claude")
 
 ```
 
+Sampling described in Figure 1. 
+
+Both roots rhizosphere soil were collected at 5 positions with 6 replicates in the vineyard.
+
 This library was prepared by Saskia Durisch and Sonja Reinhard in January and February 2023. 
 
 Primers: wSSUmCf and wLSUmBr from Schlaeppi et al 2016
@@ -137,7 +160,7 @@ The library was sequenced by the NGS Platform in Bern (PB217) in March 2024 with
 
 OTU library was prepared by Jean-Claude Walser in March 2024.
 
-For now, remove control samples from the physeq object but it would be nice to analyze them at some point (check what Saskia did or what I did with Ines's data)
+The control samples are removed here; they are analysed in the section "Control samples".
 
 # OTU table
 
@@ -296,7 +319,8 @@ p_phyla <- ggplot(molten_dat_phylum_merge,
                              y = Abundance,
                              fill = Taxonomy)) + 
   geom_bar(stat = "identity", position = "stack")+
-  facet_wrap(~Sample_Type+Sample_Specification, scales = "free", nrow = 2)+
+  facet_wrap(~Sample_Type+Sample_Specification, scales = "free", nrow = 2,
+             labeller = labeller(Sample_Specification = species_labels))+
    scale_fill_manual(values = plotColorBarplot_ITS)+
   labs( y = "relative abundance (%)", 
         x = NULL)+
@@ -333,6 +357,220 @@ table_phylum %>% filter(Sample_Type=="Soil")
 
 \newpage
 
+# Control samples
+
+The control samples were removed from the analyses above. Here we check them:
+
+- 6 negative controls, two processed with each type of sample (grapevine roots, willow roots, soil);
+- 2 positive controls (DNA extracted from an AMF inoculum);
+- 2 PCR blanks (no-template controls, water instead of DNA).
+
+All the sequences are used (no filtering of singletons, plant DNA or non-fungal OTUs). Rarefaction curves are not shown for the controls, because most of them have too few sequences.
+
+```{r controls_data}
+# full sample table, including the controls
+sample_table_all <- read.table("../data/mycorrhiza/Sample_Excel.txt", header = TRUE) %>%
+  column_to_rownames("jean_claude")
+
+physeq_raw <- import_qiime(otufilename = otufile, verbose = FALSE)
+sample_data(physeq_raw) <- sample_table_all
+
+# sample groups, field samples first, then the controls
+sample_groups <- c(
+  "Root_Salix"         = "Willow roots",
+  "Root_Vine"          = "Grapevine roots",
+  "Soil_Salix"         = "Willow soil",
+  "Soil_Vine"          = "Grapevine soil",
+  "Neg_Ctrl_Vineroot"  = "Negative control\n(grapevine roots)",
+  "Neg_Ctrl_Salixroot" = "Negative control\n(willow roots)",
+  "Neg_Ctrl_Soil"      = "Negative control\n(soil)",
+  "Pos_Ctrl_AMF"       = "Positive control\n(AMF inoculum)",
+  "No_Template_Ctrl"   = "PCR blank\n(no template)")
+
+reads_all <- tibble(sample = sample_names(physeq_raw),
+                    reads = sample_sums(physeq_raw)) %>%
+  left_join(sample_table_all %>% rownames_to_column("sample"), by = "sample") %>%
+  mutate(control = !Sample_Type %in% c("Soil", "Root"),
+         group = if_else(control, Sample_Specification,
+                         paste(Sample_Type, Sample_Specification, sep = "_")),
+         group = factor(group, levels = names(sample_groups)))
+
+stopifnot(!any(is.na(reads_all$group)))
+
+field_samples   <- reads_all$sample[!reads_all$control]
+control_samples <- reads_all$sample[reads_all$control]
+```
+
+## Number of sequences
+
+```{r controls_reads}
+reads_all %>%
+  group_by(group) %>%
+  summarise(n = n(), min = min(reads), median = median(reads), max = max(reads)) %>%
+  mutate(group = sub("\n", " ", sample_groups[as.character(group)])) %>%
+  knitr::kable()
+
+reads_all %>%
+  filter(control) %>%
+  dplyr::select(Sample_Name, Sample_Specification, reads) %>%
+  knitr::kable()
+```
+
+## Community composition of the controls
+
+```{r controls_composition}
+physeq_ctrl <- prune_samples(control_samples, physeq_raw)
+physeq_ctrl <- prune_taxa(taxa_sums(physeq_ctrl) > 0, physeq_ctrl)
+
+# phylum level, same rules and colours as Figure S5
+ctrl_phylum <- physeq_ctrl %>%
+  transform_sample_counts(function(x) x / sum(x)) %>%
+  tax_glom("Phylum", NArm = FALSE) %>%
+  psmelt() %>%
+  mutate(Taxonomy = case_when(Abundance < 0.02 ~ "less than 2%",
+                              is.na(Phylum) ~ "not assigned",
+                              Phylum %in% names(plotColorBarplot_ITS) ~ Phylum,
+                              TRUE ~ "other")) %>%
+  group_by(Sample_Name, Sample_Specification, Taxonomy) %>%
+  summarise(Abundance = 100 * sum(Abundance), .groups = "drop") %>%
+  mutate(Sample_Specification = factor(Sample_Specification,
+                                       levels = intersect(names(sample_groups),
+                                                          unique(Sample_Specification))))
+
+color_phylum_ctrl <- c(plotColorBarplot_ITS, "other" = "grey50")
+
+ctrl_reads_labels <- reads_all %>%
+  filter(control) %>%
+  mutate(Sample_Specification = factor(Sample_Specification,
+                                       levels = levels(ctrl_phylum$Sample_Specification)),
+         label = scales::comma(reads))
+```
+
+```{r controls_figure, fig.height = 8}
+
+# A: number of sequences per sample, field samples and controls
+p_reads <- ggplot(reads_all, aes(x = group, y = reads)) +
+  geom_point(aes(fill = control),
+             shape = 21, size = 2, colour = "grey20", stroke = 0.3,
+             position = position_jitter(width = 0.15, height = 0, seed = 8037)) +
+  scale_y_log10(labels = scales::label_comma()) +
+  scale_x_discrete(labels = sample_groups) +
+  scale_fill_manual(values = c("FALSE" = "grey70", "TRUE" = "#D94801"), guide = "none") +
+  labs(x = NULL, y = "Number of sequences\nper sample (log scale)") +
+  my_theme +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1))
+
+# B: phylum composition of each control, with the number of sequences above the bars
+p_ctrl <- ggplot(ctrl_phylum, aes(x = Sample_Name, y = Abundance, fill = Taxonomy)) +
+  geom_col() +
+  geom_text(data = ctrl_reads_labels, aes(x = Sample_Name, y = 104, label = label),
+            inherit.aes = FALSE, size = 2.3, colour = "grey30") +
+  facet_grid(~ Sample_Specification, scales = "free_x", space = "free_x",
+             labeller = as_labeller(sample_groups)) +
+  scale_fill_manual(values = color_phylum_ctrl) +
+  scale_y_continuous(limits = c(0, 108), breaks = seq(0, 100, 25),
+                     expand = expansion(mult = c(0, 0))) +
+  labs(x = NULL, y = "Relative abundance (%)", fill = NULL) +
+  my_theme +
+  theme(legend.position = "bottom",
+        strip.text = element_text(size = 7),
+        axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1))
+
+controls_fig <- plot_grid(
+  p_reads + theme_main,
+  p_ctrl + theme_main + theme(strip.text = element_text(size = 7)),
+  labels = c("A", "B"),
+  ncol = 1,
+  rel_heights = c(1, 1.2),
+  label_size = 12
+)
+
+controls_fig
+
+if(makeFig == TRUE) ggsave(
+  "../figures/controls.png",
+  controls_fig,
+  width = 17,
+  height = 20,
+  units = "cm",
+  dpi = 600,
+  bg = "white"
+)
+
+```
+
+## Are the OTUs of the controls present in the field samples?
+
+For each control, the most abundant OTU, and its relative abundance in the 60 field samples.
+
+```{r controls_dominant}
+rel_raw <- as(otu_table(transform_sample_counts(physeq_raw, function(x) 100 * x / sum(x))),
+              "matrix")
+if (!taxa_are_rows(physeq_raw)) rel_raw <- t(rel_raw)
+
+tax_raw <- as.data.frame(tax_table(physeq_raw))
+
+# summary of one OTU in the field samples
+otu_in_field <- function(o) {
+  tibble(n_field_present = sum(rel_raw[o, field_samples] > 0),
+         mean_field_pct = mean(rel_raw[o, field_samples]),
+         max_field_pct = max(rel_raw[o, field_samples]))
+}
+
+dominant_ctrl <- map_dfr(control_samples, function(s) {
+  o <- names(which.max(rel_raw[, s]))
+  tibble(sample = s, OTU = o, pct_in_control = rel_raw[o, s],
+         Kingdom = tax_raw[o, "Kingdom"], Phylum = tax_raw[o, "Phylum"],
+         Genus = tax_raw[o, "Genus"]) %>%
+    bind_cols(otu_in_field(o))
+}) %>%
+  left_join(reads_all %>% dplyr::select(sample, Sample_Name, Sample_Specification, reads),
+            by = "sample") %>%
+  dplyr::select(Sample_Name, Sample_Specification, reads, OTU, pct_in_control,
+                Kingdom, Phylum, Genus, n_field_present, mean_field_pct, max_field_pct)
+
+dominant_ctrl %>%
+  mutate(across(c(pct_in_control, mean_field_pct, max_field_pct), ~ round(.x, 3))) %>%
+  knitr::kable()
+```
+
+The positive controls contain AMF OTUs that are also found in the field. If these OTUs came from the positive control (cross-contamination), the field samples would also contain the plant OTU of the inoculum (ZOTU1130). Mean relative abundance (%) of the OTUs making up more than 1 % of the positive controls, in each type of field sample:
+
+```{r controls_inoculum}
+pos_samples <- reads_all$sample[reads_all$Sample_Specification == "Pos_Ctrl_AMF"]
+inoculum_otus <- rownames(rel_raw)[rowMeans(rel_raw[, pos_samples]) > 1]
+
+field_groups <- reads_all %>% filter(!control) %>% dplyr::select(sample, group)
+
+map_dfr(inoculum_otus, function(o) {
+  tibble(OTU = o,
+         Phylum = tax_raw[o, "Phylum"],
+         positive_control = mean(rel_raw[o, pos_samples]),
+         group = sample_groups[as.character(field_groups$group)],
+         pct = rel_raw[o, field_groups$sample])
+}) %>%
+  group_by(OTU, Phylum, positive_control, group) %>%
+  summarise(mean = mean(pct), n_present = sum(pct > 0), .groups = "drop") %>%
+  mutate(value = paste0(round(mean, 3), " (", n_present, ")")) %>%
+  dplyr::select(-mean, -n_present) %>%
+  pivot_wider(names_from = group, values_from = value) %>%
+  mutate(positive_control = round(positive_control, 1)) %>%
+  arrange(desc(positive_control)) %>%
+  knitr::kable()
+```
+
+The number of field samples containing the OTU is given in brackets.
+
+Interpretation:
+
+- PCR blanks: 22 and 30 sequences, more than 1,000 times fewer than the field samples (at least 34,253). Their few sequences are mostly those of the positive control (plant ZOTU1130, AMF ZOTU68 and ZOTU2185), which points to a low level of cross-talk between samples during sequencing (e.g. tag switching) rather than to contaminated PCR reagents.
+- Positive controls: 178,441 and 279,749 sequences. About half are a plant OTU (ZOTU1130, probably the host plant used to produce the inoculum) and most of the rest are AMF (ZOTU2185, ZOTU68, ZOTU584), so the PCR amplified the AMF well.
+- Negative controls: 49 to 31,801 sequences, each dominated by a single OTU (67 to 99 % of the sequences): *Malassezia* (a yeast of human skin, a common laboratory contaminant) in RH1, an unassigned fungus in RH2, Ascomycota in RTH2, a basidiomycete in SH1 and an unidentified OTU in SH2. RH1 has almost as many sequences as the field sample with the fewest sequences, but its composition is completely different. These OTUs are rare in the field samples (mean at most 0.1 %, maximum 4.2 % for *Malassezia* in one grapevine root sample), so contamination of the negative controls did not affect the results. The negative controls also contain a few sequences of the most abundant field OTUs (willow ZOTU2740, which makes up most of the 49 sequences of RTH1, AMF ZOTU2424, grapevine ZOTU2416), i.e. a small amount of cross-contamination between samples.
+- Inoculum AMF in the field: ZOTU68 and ZOTU2185 are found in most grapevine root samples (mean 1.4 % and 0.4 %), but the plant OTU of the inoculum (ZOTU1130) is almost absent from the field samples (at most 0.016 %). These AMF are therefore present in the grapevine roots and do not come from the positive control. ZOTU68 is one of the ten most abundant OTUs in the root samples (Figure 7A).
+- Conclusion: the controls do not show any contamination that would affect the results, and no OTU needs to be removed. A sentence in the methods or the results could report this, with the figure as a supplementary figure.
+
+\newpage
+
 # Understanding contamination
 
 ## Figure 7A: most abundant OTUs in the root samples
@@ -366,7 +604,9 @@ rank_df <- tibble(
     # ZOTU2740 is not classified by the pipeline, BLAST gives Salix alba
     Genus = if_else(OTU == "ZOTU2740", "Salix", Genus),
     Label = case_when(
-      OTU == "ZOTU2740" ~ paste0("'", OTU, " ('*italic('Salix')*', BLAST)'"),
+      # common names used throughout the manuscript
+      OTU == "ZOTU2740" ~ paste0("'", OTU, " (willow, BLAST)'"),
+      Genus == "Vitis" ~ paste0("'", OTU, " (grapevine)'"),
       is.na(Genus) | Genus == "" ~ paste0("'", OTU, "'"),
       TRUE ~ paste0("'", OTU, " ('*italic('", Genus, "')*')'")
     ),
@@ -433,11 +673,11 @@ get_root_otu <- function(otu) {
   df
 }
 
-# dot plot of one OTU; samples above label_min (%) are labelled with their ID
-plot_root_otu <- function(df, otu_title, label_min = Inf) {
+# dot plot of one OTU; the samples in label_samples are labelled with their ID
+plot_root_otu <- function(df, otu_title, label_samples = character(0)) {
   ggplot(df, aes(x = x, y = Abundance, fill = Sample_Specification)) +
     geom_point(shape = 21, size = 2, colour = "grey20", stroke = 0.3) +
-    geom_text_repel(data = function(d) filter(d, Abundance > label_min),
+    geom_text_repel(data = function(d) filter(d, Sample_Name %in% label_samples),
                     aes(label = Sample_Name),
                     size = 2.5,
                     colour = "grey30",
@@ -450,7 +690,7 @@ plot_root_otu <- function(df, otu_title, label_min = Inf) {
                     hjust = 0,
                     max.overlaps = Inf,
                     seed = 8037) +
-    scale_fill_manual(values = color_otu) +
+    scale_fill_manual(values = color_otu, labels = species_labels) +
     scale_x_continuous(breaks = seq_along(position_levels),
                        labels = position_labels_2lines[position_levels],
                        limits = c(0.6, 5.6)) +
@@ -465,14 +705,24 @@ plot_root_otu <- function(df, otu_title, label_min = Inf) {
 df_otu <- get_root_otu("ZOTU2740")
 df_otu_vitis <- get_root_otu("ZOTU2416")
 
-# B: Salix OTU, label only samples containing Salix DNA (the others are all at 0)
-plot_ZOTU2740 <- plot_root_otu(df_otu,
-                               quote("ZOTU2740 (" * italic(Salix) * ")"),
-                               label_min = 1)
+# samples containing Salix DNA (> 1 %; the others are all close to 0)
+samples_salix <- df_otu %>% filter(Abundance > 1) %>% pull(Sample_Name)
 
-# C: Vitis OTU, no labels (present in all vine samples)
+# grapevine root samples contaminated with Salix DNA (Salix root samples excluded)
+samples_contaminated <- df_otu %>%
+  filter(Abundance > 1, Sample_Category_Lab != "Tree") %>%
+  pull(Sample_Name)
+
+# B: Salix OTU, label only samples containing Salix DNA
+plot_ZOTU2740 <- plot_root_otu(df_otu,
+                               "ZOTU2740 (willow)",
+                               label_samples = samples_salix)
+
+# C: Vitis OTU, label the same contaminated grapevine samples as in B,
+# to show that they have less Vitis DNA
 plot_ZOTU2416 <- plot_root_otu(df_otu_vitis,
-                               quote("ZOTU2416 (" * italic(Vitis) * ")"))
+                               "ZOTU2416 (grapevine)",
+                               label_samples = samples_contaminated)
 
 plot_ZOTU2740
 
@@ -523,11 +773,14 @@ if(makeFig == TRUE) ggsave(
 
 Here we decide to keep only those sequences which are Fungi as Kingdom.
 
-The relative abundances (`physeq_norm`) must be calculated again after this filtering. Before the revision, `physeq_norm` still contained the plant OTUs (including the Salix OTU ZOTU2740), so the PCoAs and PERMANOVAs below were partly driven by plant DNA.
+The relative abundances (`physeq_norm`) must be calculated again after this filtering. The relative abundances with all the OTUs are kept as `physeq_all_norm` for the PCoA of all the samples, which shows the willow contamination.
 
-We also make a subset with only the Glomeromycota (the arbuscular mycorrhizal fungi, AMF), which we use to check that the conclusions hold for the AMF.
+We also make a subset with only the Glomeromycota (the arbuscular mycorrhizal fungi, AMF), which we use for the PCoA and PERMANOVA of the soil samples.
 
 ```{r}
+# relative abundances with all the OTUs (including plant DNA), for the PCoA of all samples
+physeq_all_norm <- physeq_norm
+
 physeq <- subset_taxa(
   physeq,
   Kingdom == "Fungi"
@@ -555,7 +808,7 @@ amf_reads %>%
   summarise(min = min(reads), median = median(reads), max = max(reads))
 ```
 
-The Salix root samples contain almost no Glomeromycota sequences (fewer than 20 in four of the six samples), so the AMF-only analyses are done on the soil samples only.
+The willow root samples contain almost no Glomeromycota sequences (fewer than 20 in four of the six samples), so the AMF-only analyses are done on the soil samples only.
 
 # number of sequences per sample
 
@@ -661,7 +914,7 @@ pp <- ggplot(plot_data) +
                 group = sample)) +
   geom_vline(xintercept = min_number, 
              color = "darkgrey") +
-  scale_color_manual(values = color_plot)+
+  scale_color_manual(values = color_plot, labels = habitat_labels)+
   labs(x = "number of sequences", 
        y = "number of OTUs", 
        color = NULL) +
@@ -767,152 +1020,88 @@ rich %>%
 
 # Beta diversity
 
+Two analyses:
 
-## PCoA all
+1. a PCoA of all the samples with all the OTUs (including the plant DNA), to show the effect of the willow contamination on the grapevine root samples (Figure S7);
+2. a PCoA and a PERMANOVA of the AMF (Glomeromycota OTUs only) in the rhizosphere soil, to test the effect of the trees (Figure 8 and Table S6).
 
+The root samples are not analysed further: the grapevine roots near the trees are mixed with willow roots, and four of the six willow root samples contain fewer than 10 Glomeromycota sequences.
 
-```{r PCoA_all,eval = TRUE, fig.height = 5}
+## PCoA of all the samples (Figure S7)
 
-physeq_PCoA <- ordinate(physeq_norm, "PCoA", distance="bray", binary=FALSE)
+All OTUs (including the plant DNA), Bray-Curtis. The eight grapevine root samples contaminated with willow DNA (Figure 7) are labelled. With only the fungal or only the AMF OTUs, these samples do not group with the willow roots, so the contamination is only visible with the plant DNA.
 
-# for the PCoA plots, nicer to use Sample_ID because they include site names
+```{r PCoA_all, fig.height = 5}
 
- 
- p22 <- plot_ordination(physeq_norm,
-                       physeq_PCoA,axes=c(1,2),
-                        color="habitat_species", 
-                       #shape="habitat_species",
-                       label="Sample_Name")+
-   stat_ellipse(geom = "polygon", type="norm", 
-                alpha=0.4, aes(fill=habitat_species))+
-   scale_fill_manual(values = color_plot)+ 
-   scale_color_manual(values = color_plot)+
-  labs(title= "AMF community", fill = "Habitat and species")+
-  guides(color = "none", fill = guide_legend(nrow = 2))+
-   my_theme+
-     theme(legend.position = "bottom")
+pcoa_all <- ordinate(physeq_all_norm, "PCoA", distance = "bray")
 
+all_pct <- sprintf("%.1f", 100 * pcoa_all$values$Relative_eig[1:2])
 
+all_scores <- data.frame(pcoa_all$vectors[, 1:2]) %>%
+  rownames_to_column("sample") %>%
+  left_join(data.frame(sample_data(physeq_all_norm)) %>% rownames_to_column("sample"),
+            by = "sample") %>%
+  mutate(habitat_species = factor(habitat_species, levels = names(color_plot)))
 
+pcoa_all_plot <- ggplot(all_scores, aes(x = Axis.1, y = Axis.2)) +
+  geom_point(aes(fill = habitat_species),
+             shape = 21, size = 2, colour = "grey20", stroke = 0.3) +
+  # grapevine root samples contaminated with willow DNA (defined for Figure 7)
+  geom_text_repel(data = function(d) filter(d, Sample_Name %in% samples_contaminated),
+                  aes(label = Sample_Name),
+                  size = 2.5,
+                  colour = "grey30",
+                  min.segment.length = 0,
+                  segment.size = 0.2,
+                  box.padding = 0.3,
+                  max.overlaps = Inf,
+                  seed = 8037) +
+  scale_fill_manual(values = color_plot, labels = habitat_labels) +
+  coord_equal() +
+  labs(x = paste0("PCo1 (", all_pct[1], " %)"),
+       y = paste0("PCo2 (", all_pct[2], " %)"),
+       fill = NULL) +
+  my_theme +
+  theme(legend.position = "bottom") +
+  guides(fill = guide_legend(nrow = 2))
 
+pcoa_all_plot
 
- p22
- 
- 
- if(makeFig == TRUE)
-  ggsave("../figures/AMF_PCoA_all.png", 
-         p22 + theme_main, 
-         width = 17, 
-       height = 17, 
-       units = "cm")
-
-
-
-```
-
-\newpage
-
-
-# Beta diversity for each habitat
-
-```{r}
-physeq_root  <- subset_samples(physeq_norm, Sample_Type == "Root")
-
-physeq_soil  <- subset_samples(physeq_norm, Sample_Type == "Soil")
-```
-
-
-## PERMANOVA root
-
-```{r, echo =TRUE}
-
-env_data <- data.frame(sample_data(physeq_root))
-
-otu <- vegdist(t(otu_table(physeq_root, taxa_are_rows = FALSE)))
-
-
-
-```
-
-```{r, eval = FALSE}
-
-# Vine vs Salix
-adonis2(otu ~ Sample_Specification, data =  env_data)
-
-# position in the vineyard
-adonis2(otu ~ Slope_Position, data =  env_data)
-
-# position relative to the tree
-adonis2(otu ~ Sample_Category_Lab, data =  env_data)
-
-# row in the vineyard
-adonis2(otu ~ location, data =  env_data)
-
-adonis2(otu ~ Sample_Specification*Slope_Position, data =  env_data, by = "terms")
-
-```
-
-```{r}
-adonis2(otu ~ Slope_Position*Sample_Specification, data =  env_data, by = "terms")
-
-```
-
-\newpage
- 
-## PCoA root
-
-
-```{r PCoA_root,eval = TRUE, fig.height = 5}
-
-physeq_PCoA <- ordinate(physeq_root, "PCoA", distance="bray", binary=FALSE)
-
-# for the PCoA plots, nicer to use Sample_ID because they include site names
-p22 <- plot_ordination(physeq_root,
-                       physeq_PCoA,axes=c(1,2),
-                        color="Sample_Specification", 
-                       #shape="Slope_Position",
-                       label="Sample_Name")+
-  labs(title= "only roots")+
-  my_theme+
-    theme(legend.position="bottom")
-
-
- p22
- 
- 
 if(makeFig == TRUE)
-  ggsave("../figures/Vitiforst_AMF_PCoA_root.png", 
-         p22 + theme_presentation, 
-         width = 18, 
-       height = 18, 
-       units = "cm")
+  ggsave("../figures/PCoA_all_samples.png",
+         pcoa_all_plot + theme_main,
+         width = 14,
+         height = 15,
+         units = "cm",
+         dpi = 600,
+         bg = "white")
 
 ```
 
-
-Before the revision (when the plant OTUs were still included), R12, R16, R02, R07, R27, R01, R07, R21, R10 were clustering together with Salix samples because they were contaminated with Salix roots (ZOTU2740). Now that only fungal OTUs are used, this grouping is no longer expected; Figure S7 and the corresponding text should be checked.
-
-
 \newpage
 
+## AMF in the rhizosphere soil
 
+```{r}
+# Glomeromycota OTUs only, soil samples only
+physeq_soil <- subset_samples(physeq_amf_norm, Sample_Type == "Soil")
+physeq_soil <- prune_taxa(taxa_sums(physeq_soil) > 0, physeq_soil)
+physeq_soil
+```
 
-## PERMANOVA soil
+### PERMANOVA: design
 
-### Design
-
-The soil samples come from 6 blocks (3 slope positions x 2 Salix rows, variable `location`). In each block, there is one sample at each of the 5 positions relative to the tree row (Salix in the tree row, vine in the tree row, vine 1, 2 and 5 rows away). This is a randomised complete block design, which has two consequences for the PERMANOVA:
+The soil samples come from 6 blocks (3 slope positions x 2 willow rows, variable `location`). In each block, there is one sample at each of the 5 positions relative to the tree row (willow in the tree row, grapevine in the tree row, grapevine 1, 3 and 5 rows away). This is a randomised complete block design, which has two consequences for the PERMANOVA:
 
 - the effect of the position relative to the tree is tested within blocks: we remove the block effect and permute the samples only within each block (`how(blocks = location)`), which compares samples from the same block, like a paired test.
-- slope position and Salix row are properties of the blocks, not of the samples: there are only 2 blocks per slope position. Testing them with free permutation of the 30 samples treats the 10 samples of a slope position as independent replicates (pseudo-replication) and gives too small p-values. The correct test permutes whole blocks; with 6 blocks there are only 720 permutations, and the smallest p-value that can be obtained for the slope position is 48/720 = 0.067. So we report the slope effect as an effect size (R2) together with both p-values.
+- slope position and willow row are properties of the blocks, not of the samples: there are only 2 blocks per slope position. Testing them with free permutation of the 30 samples treats the 10 samples of a slope position as independent replicates (pseudo-replication) and gives too small p-values. The correct test permutes whole blocks; with 6 blocks there are only 720 permutations, and the smallest p-value that can be obtained for the slope position is 48/720 = 0.067. So we report the slope effect as an effect size (R2) together with both p-values.
 
-All tests use Bray-Curtis dissimilarities on relative abundances and are done twice: with all Fungi (as in the manuscript) and with only Glomeromycota (AMF).
+All tests use Bray-Curtis dissimilarities on the relative abundances of the Glomeromycota OTUs.
 
 ```{r}
 
-permanova_soil <- function(phy_norm, community, nperm = 9999) {
+permanova_soil <- function(phy_soil, nperm = 9999) {
 
-  phy_soil <- subset_samples(phy_norm, Sample_Type == "Soil")
   env <- data.frame(sample_data(phy_soil)) %>%
     mutate(location = factor(location),
            Slope_Position = factor(Slope_Position, levels = slope_levels),
@@ -920,12 +1109,11 @@ permanova_soil <- function(phy_norm, community, nperm = 9999) {
   d <- vegdist(t(otu_table(phy_soil)), method = "bray")
 
   # helper: R2, F and p from an anova.cca of a dbRDA with block as condition
-  blocked_test <- function(d, env, label, n_vine) {
+  blocked_test <- function(d, env, label) {
     m <- dbrda(d ~ Sample_Category_Lab + Condition(location), data = env)
     set.seed(8037)
     a <- anova(m, permutations = how(blocks = env$location, nperm = nperm))
-    tibble(Community = community,
-           Term = label,
+    tibble(Term = label,
            Test = "permutations within blocks",
            n = nrow(env),
            Df = a$Df[1],
@@ -934,16 +1122,16 @@ permanova_soil <- function(phy_norm, community, nperm = 9999) {
            p = a$`Pr(>F)`[1])
   }
 
-  # 1. position relative to the tree, all soils (Salix + vine)
-  t_position <- blocked_test(d, env, "Position relative to the tree (Salix and vine soil)")
+  # 1. position relative to the tree, all soils (willow + grapevine)
+  t_position <- blocked_test(d, env, "Position relative to the tree")
 
-  # 2. distance to the tree, vine soils only (Salix soil differs in host and position)
+  # 2. distance to the tree, grapevine soils only (willow soil differs in host and position)
   vine <- env$Sample_Specification == "Vine"
   t_distance <- blocked_test(as.dist(as.matrix(d)[vine, vine]),
                              droplevels(env[vine, ]),
-                             "Distance to the tree (vine soil only)")
+                             "Distance to the tree (grapevine soil only)")
 
-  # 3. slope position and Salix row, free permutation of samples
+  # 3. slope position and willow row, free permutation of samples
   set.seed(8037)
   a_free <- adonis2(d ~ Slope_Position + salix_row, data = env,
                     by = "margin", permutations = nperm)
@@ -956,8 +1144,7 @@ permanova_soil <- function(phy_norm, community, nperm = 9999) {
   a_row_block   <- adonis2(d ~ salix_row, data = env, permutations = h_block)
 
   t_block <- tibble(
-    Community = community,
-    Term = c("Slope position", "Salix row"),
+    Term = c("Slope position", "Willow row"),
     Test = "free permutation of samples",
     n = nrow(env),
     Df = a_free$Df[1:2],
@@ -965,8 +1152,7 @@ permanova_soil <- function(phy_norm, community, nperm = 9999) {
     F = a_free$F[1:2],
     p = a_free$`Pr(>F)`[1:2]) %>%
     bind_rows(tibble(
-      Community = community,
-      Term = c("Slope position", "Salix row"),
+      Term = c("Slope position", "Willow row"),
       Test = "permutation of whole blocks",
       n = nrow(env),
       Df = c(a_slope_block$Df[1], a_row_block$Df[1]),
@@ -981,7 +1167,6 @@ permanova_soil <- function(phy_norm, community, nperm = 9999) {
   disp_position <- permutest(betadisper(d, env$Sample_Category_Lab), permutations = 999)
 
   t_disp <- tibble(
-    Community = community,
     Term = c("Dispersion: slope position", "Dispersion: position relative to the tree"),
     Test = "betadisper, free permutation",
     n = nrow(env),
@@ -993,10 +1178,7 @@ permanova_soil <- function(phy_norm, community, nperm = 9999) {
   bind_rows(t_position, t_distance, t_block, t_disp)
 }
 
-permanova_table <- bind_rows(
-  permanova_soil(physeq_norm, "Fungi"),
-  permanova_soil(physeq_amf_norm, "Glomeromycota (AMF)")
-)
+permanova_table <- permanova_soil(physeq_soil)
 
 permanova_table %>%
   mutate(across(c(R2, F), ~ round(.x, 3)),
@@ -1006,163 +1188,138 @@ permanova_table %>%
 ```
 
 ```{r}
-# supplementary table of the soil PERMANOVA (Table S5)
+# supplementary table of the soil PERMANOVA (Table S6)
 if(makeFig == TRUE) write_csv(
   permanova_table %>% mutate(across(c(R2, F), ~ round(.x, 3)),
                              p = round(p, 4)),
   "../results/Supplementary_PERMANOVA_AMF_soil.csv")
 ```
 
-```{r table_S5_word, include = FALSE}
-## Supplementary Table S5: soil PERMANOVA in a Word document (same style as Table S3)
+```{r table_S6_word, include = FALSE}
+## Supplementary Table S6: soil PERMANOVA in a Word document (same style as Table S3)
 library(flextable)
 library(officer)
 
 fmt_p <- function(p) ifelse(is.na(p), "", ifelse(p < 0.001, "< 0.001", sprintf("%.3f", p)))
 fmt_num <- function(x, d) ifelse(is.na(x), "–", formatC(x, digits = d, format = "f"))
 
-tab_S5 <- permanova_table %>%
+tab_S6 <- permanova_table %>%
   mutate(
     Section = if_else(grepl("^Dispersion", Term), "dispersion", "permanova"),
     Term = Term %>%
       sub("^Dispersion: slope", "Slope", .) %>%
-      sub("^Dispersion: position", "Position", .) %>%
-      sub(" \\(Salix and vine soil\\)", "", .),
+      sub("^Dispersion: position", "Position", .),
     Test = recode(Test,
                   "permutations within blocks"   = "Within blocks",
                   "free permutation of samples"  = "Samples",
                   "permutation of whole blocks"  = "Whole blocks",
-                  "betadisper, free permutation" = "Samples"),
-    Community = recode(Community, "Fungi" = "fungi", "Glomeromycota (AMF)" = "amf")
+                  "betadisper, free permutation" = "Samples")
   ) %>%
-  dplyr::select(Section, Term, Test, n, Df, Community, R2, F, p) %>%
-  pivot_wider(names_from = Community, values_from = c(R2, F, p),
-              names_glue = "{Community}_{.value}") %>%
   # keep the two tests of the same factor next to each other
   arrange(Section == "dispersion",
           factor(Term, levels = c("Position relative to the tree",
-                                  "Distance to the tree (vine soil only)",
-                                  "Slope position", "Salix row"))) %>%
-  mutate(fungi_p_num = fungi_p, amf_p_num = amf_p,
-         across(c(fungi_R2, amf_R2), ~ fmt_num(.x, 3)),
-         across(c(fungi_F, amf_F), ~ fmt_num(.x, 2)),
-         across(c(fungi_p, amf_p), fmt_p),
+                                  "Distance to the tree (grapevine soil only)",
+                                  "Slope position", "Willow row"))) %>%
+  mutate(p_num = p,
+         R2 = fmt_num(R2, 3),
+         F = fmt_num(F, 2),
+         p = fmt_p(p),
          n = as.character(n), Df = as.character(Df))
 
 # section rows
 section_row <- function(label) {
-  tibble(Term = label, Test = "", n = "", Df = "",
-         fungi_R2 = "", fungi_F = "", fungi_p = "",
-         amf_R2 = "", amf_F = "", amf_p = "")
+  tibble(Term = label, Test = "", n = "", Df = "", R2 = "", F = "", p = "")
 }
 
-tab_S5 <- bind_rows(
+tab_S6 <- bind_rows(
   section_row("PERMANOVA"),
-  filter(tab_S5, Section == "permanova"),
+  filter(tab_S6, Section == "permanova"),
   section_row("Homogeneity of multivariate dispersion"),
-  filter(tab_S5, Section == "dispersion")
+  filter(tab_S6, Section == "dispersion")
 )
 
-section_i <- which(tab_S5$Term %in% c("PERMANOVA", "Homogeneity of multivariate dispersion"))
+section_i <- which(tab_S6$Term %in% c("PERMANOVA", "Homogeneity of multivariate dispersion"))
 
-col_keys_S5 <- c("Term", "Test", "n", "Df",
-                 "fungi_R2", "fungi_F", "fungi_p",
-                 "amf_R2", "amf_F", "amf_p")
+col_keys_S6 <- c("Term", "Test", "n", "Df", "R2", "F", "p")
 
-ft_S5 <- flextable(tab_S5, col_keys = col_keys_S5) %>%
+ft_S6 <- flextable(tab_S6, col_keys = col_keys_S6) %>%
   set_header_labels(Term = "Factor", Test = "Permutation", n = "n", Df = "Df",
-                    fungi_R2 = "R2", fungi_F = "F", fungi_p = "p value",
-                    amf_R2 = "R2", amf_F = "F", amf_p = "p value") %>%
-  add_header_row(values = c("Factor", "Permutation", "n", "Df",
-                            "All fungi", "Glomeromycota (AMF)"),
-                 colwidths = c(1, 1, 1, 1, 3, 3)) %>%
-  merge_v(j = 1:4, part = "header") %>%
-  compose(i = 2, j = c("fungi_R2", "amf_R2"), part = "header",
-          value = as_paragraph("R", as_sup("2"))) %>%
-  compose(i = ~ Term == "Salix row", j = "Term",
-          value = as_paragraph(as_i("Salix"), " row")) %>%
-  merge_h_range(i = section_i, j1 = "Term", j2 = "amf_p") %>%
+                    F = "F", p = "p value") %>%
+  compose(j = "R2", part = "header", value = as_paragraph("R", as_sup("2"))) %>%
+  merge_h_range(i = section_i, j1 = "Term", j2 = "p") %>%
   theme_box() %>%
   bold(part = "header") %>%
   bold(i = section_i, j = "Term") %>%
   bg(i = section_i, bg = "#F2F2F2") %>%
-  bold(i = ~ !is.na(fungi_p_num) & fungi_p_num < 0.05, j = "fungi_p") %>%
-  bold(i = ~ !is.na(amf_p_num) & amf_p_num < 0.05, j = "amf_p") %>%
-  align(j = 3:10, align = "center", part = "all") %>%
+  bold(i = ~ !is.na(p_num) & p_num < 0.05, j = "p") %>%
+  align(j = 3:7, align = "center", part = "all") %>%
   align(i = section_i, j = 1, align = "left") %>%
   valign(valign = "center", part = "header") %>%
   font(fontname = "Calibri", part = "all") %>%
   fontsize(size = 10, part = "all") %>%
-  width(j = 1, width = 1.75) %>%
-  width(j = 2, width = 1.0) %>%
-  width(j = 3:4, width = 0.35) %>%
-  width(j = c(5, 8), width = 0.48) %>%   # R2
-  width(j = c(6, 9), width = 0.42) %>%   # F
-  width(j = c(7, 10), width = 0.62)      # p value
+  width(j = 1, width = 2.6) %>%
+  width(j = 2, width = 1.1) %>%
+  width(j = 3:4, width = 0.4) %>%
+  width(j = 5:6, width = 0.6) %>%
+  width(j = 7, width = 0.7)
 
 txt      <- fp_text(font.family = "Calibri", font.size = 12)
 txt_bold <- update(txt, bold = TRUE)
 txt_note <- update(txt, font.size = 10)
-txt_note_it  <- update(txt_note, italic = TRUE)
 txt_note_sup <- update(txt_note, vertical.align = "superscript")
 
-doc_S5 <- read_docx() %>%
+doc_S6 <- read_docx() %>%
   body_set_default_section(prop_section(
     page_size = page_size(orient = "portrait", width = 8.27, height = 11.69), # A4
     page_margins = page_mar(top = 0.95, bottom = 0.75, left = 0.79, right = 0.98)
   )) %>%
   body_add_fpar(fpar(
-    ftext("Table S5. ", txt_bold),
-    ftext(paste("Permutational multivariate analysis of variance (PERMANOVA) of the fungal",
-                "and arbuscular mycorrhizal fungal (AMF) communities in the rhizosphere soil:",
-                "effects of the position relative to the trees, the slope position and the"), txt),
-    ftext(" Salix", update(txt, italic = TRUE)),
-    ftext(" row.", txt)
+    ftext("Table S6. ", txt_bold),
+    ftext(paste("Permutational multivariate analysis of variance (PERMANOVA) of the arbuscular",
+                "mycorrhizal fungal (AMF) communities in the rhizosphere soil: effects of the",
+                "position relative to the trees, the slope position and the willow row."), txt)
   )) %>%
   body_add_par("") %>%
-  body_add_flextable(ft_S5, align = "left") %>%
+  body_add_flextable(ft_S6, align = "left") %>%
   body_add_par("") %>%
   body_add_fpar(fpar(
-    ftext(paste("Bray–Curtis dissimilarities on the relative abundances of all fungal OTUs or of the",
-                "Glomeromycota OTUs only (AMF). The 30 soil samples come from six blocks (three slope",
-                "positions × two"), txt_note),
-    ftext(" Salix", txt_note_it),
-    ftext(paste(" rows); each block contains one sample of", ""), txt_note),
-    ftext(" Salix", txt_note_it),
-    ftext(paste(" rhizosphere soil in the tree row and one sample of grapevine rhizosphere soil in the",
-                "tree row and 1, 2 and 5 rows away from it. Within blocks: distance-based redundancy",
-                "analysis with block as conditioning variable, 9,999 permutations restricted within",
-                "blocks. Samples: PERMANOVA with marginal tests of slope position and"), txt_note),
-    ftext(" Salix", txt_note_it),
-    ftext(paste(" row, 9,999 free permutations of the samples. Whole blocks: permutation of the six",
-                "blocks (complete enumeration of the 720 permutations); with two blocks per slope",
-                "position, the smallest attainable p value for slope position is 0.067. Homogeneity",
-                "of multivariate dispersion: betadisper, 999 permutations. Df, degrees of freedom; R"),
-          txt_note),
+    ftext(paste("Bray–Curtis dissimilarities on the relative abundances of the Glomeromycota OTUs.",
+                "The 30 soil samples come from six blocks (three slope positions × two willow rows);",
+                "each block contains one sample of willow rhizosphere soil in the tree row and one",
+                "sample of grapevine rhizosphere soil in the tree row and 1, 3 and 5 rows away from",
+                "it. Within blocks: distance-based redundancy analysis with block as conditioning",
+                "variable, 9,999 permutations restricted within blocks. Samples: PERMANOVA with",
+                "marginal tests of slope position and willow row, 9,999 free permutations of the",
+                "samples. Whole blocks: permutation of the six blocks (complete enumeration of the",
+                "720 permutations); with two blocks per slope position, the smallest attainable p",
+                "value for slope position is 0.067. Homogeneity of multivariate dispersion:",
+                "betadisper, 999 permutations. Df, degrees of freedom; R"), txt_note),
     ftext("2", txt_note_sup),
     ftext(paste(", proportion of variance explained; F, pseudo-F statistic.",
                 "p values < 0.05 are shown in bold."), txt_note)
   ))
 
-print(doc_S5, target = "../manuscript/Table_S5_soil_fungi_PERMANOVA.docx")
+print(doc_S6, target = "../manuscript/Table_S6_soil_fungi_PERMANOVA.docx")
 ```
 
 Interpretation:
 
-- Position relative to the tree: no effect on the AMF (Glomeromycota) communities, with or without the Salix soil samples. With all Fungi, the effect is not significant either when the Salix soil is included, but there is a weak effect of the distance to the tree among the vine soils. This effect therefore comes from non-AMF fungi.
-- Slope position: largest effect size of all factors (R2 = 15 % for Fungi, 18 % for AMF), and the dispersion is similar between groups, so the PERMANOVA result is not due to differences in dispersion. However, with only two blocks per slope position, this effect cannot be separated from the differences between blocks, and the block-level test gives the smallest possible p-value (0.067). In the manuscript, we should describe it as the strongest spatial pattern rather than as a highly significant effect (p = 0.001).
+- Position relative to the tree: no effect on the AMF communities, neither with all the soil samples (R2 = 11 %, p = 0.63) nor among the grapevine soils only (p = 0.66).
+- Slope position: largest effect (R2 = 18 %), and the dispersion is similar between groups, so the PERMANOVA result is not due to differences in dispersion. However, with only two blocks per slope position, this effect cannot be separated from the differences between blocks: p < 0.001 with free permutation of the samples, but p = 0.067 (the smallest possible value) with permutation of whole blocks. In the manuscript, we should describe it as the strongest spatial pattern rather than as a highly significant effect.
+- Willow row: small effect (R2 = 5 %, p = 0.07 with free permutation, p = 0.80 with permutation of whole blocks).
 
 \newpage
 
-## Figure 8: PCoA of the soil samples
+## Figure 8: PCoA of the AMF in the soil samples
 
-Both panels show the same ordination (all Fungi, Bray-Curtis), coloured by position relative to the tree (A) or by slope position (B). The two panels use the same axis limits, so they can be compared directly.
+Both panels show the same ordination (Glomeromycota OTUs, Bray-Curtis), coloured by position relative to the tree (A) or by slope position (B). The two panels use the same axis limits, so they can be compared directly.
+
 
 ```{r}
 
 physeq_soil_PCoA <- ordinate(physeq_soil, "PCoA", distance = "bray")
 
-axis_pct <- round(100 * physeq_soil_PCoA$values$Relative_eig[1:2], 1)
+axis_pct <- sprintf("%.1f", 100 * physeq_soil_PCoA$values$Relative_eig[1:2])
 
 soil_scores <- data.frame(physeq_soil_PCoA$vectors[, 1:2]) %>%
   rownames_to_column("sample") %>%
@@ -1265,7 +1422,7 @@ Check also Saskia's thesis. Which root samples were contaminated by Salix DNA?
 From Saskia's thesis: " a contamination with S. alba sequences occurring in eight grapevine root samples" and from the Supplementary Figure 15: R12, R27, R07
 
 
-- check the controls: do some plots (barplot, rarefaction) only for the control samples to check what is in there
+- check the controls: do some plots (barplot, rarefaction) only for the control samples to check what is in there (done 09.12.2026: section "Control samples")
 
 -  make some tables with the meta data => how many samples per experimental variables?
 
@@ -1276,6 +1433,8 @@ From Saskia's thesis: " a contamination with S. alba sequences occurring in eigh
 
 This script was revised with the help of Claude Code (model Claude Opus 5.5, Anthropic).
 
+These notes describe the script as it was on 04.12.2026. Several points were changed on 09.12.2026 (see below): the PERMANOVA and Figure 8 now use only the Glomeromycota, Figure S7 uses all OTUs again, and the sampling positions are 1, 3 and 5 rows from the trees.
+
 - Bug fix: `physeq_norm` (relative abundances) was calculated before the filtering to Fungi, so all the PCoAs and PERMANOVAs used all the eukaryotic OTUs, including plant DNA (ZOTU2740 from Salix, ZOTU2416 from Vitis) and protists. It is now calculated again after the filtering. This changes the PCoA of the soil samples (axes 13.1 % and 10.5 % instead of 11.7 % and 9.7 %) and the soil PERMANOVA (slope position R2 = 14.6 % instead of 13.7 %). It changes Figure S7 even more: with only fungal OTUs, the grapevine root samples contaminated with Salix roots no longer cluster with the Salix samples, so this paragraph of the results must be rewritten. The stacked barplot (Figure S5) and Figure 7 still use all OTUs, because they show the plant DNA.
 - Soil PERMANOVA (new supplementary table, `results/Supplementary_PERMANOVA_AMF_soil.csv`, and in Word format `manuscript/Table_S5_soil_fungi_PERMANOVA.docx`, written by the chunk `table_S5_word`; before, the PERMANOVA results were only given in the text): the design is a randomised complete block (6 blocks = 3 slope positions x 2 Salix rows, 5 positions per block). The position relative to the tree is now tested with permutations within blocks (dbRDA with block as condition), with and without the Salix soil samples. Slope position and Salix row are block-level factors with only 2 (slope) or 3 (row) blocks per level, so they are also tested by permuting whole blocks; for the slope, the smallest possible p-value is then 0.067. Homogeneity of dispersion is checked with `betadisper`. All tests are done with all Fungi and with Glomeromycota only (AMF); a seed is set before each test so that the p-values can be reproduced.
 - Results: no effect of the position relative to the tree on AMF; a weak effect of the distance to the tree among vine soils with all Fungi (p = 0.015), which therefore comes from non-AMF fungi; slope position has the largest effect size (15 to 18 %) but, with 2 blocks per slope position, it cannot be separated from differences between blocks.
@@ -1284,7 +1443,29 @@ This script was revised with the help of Claude Code (model Claude Opus 5.5, Ant
 - Manuscript: the sampling positions are rows 0, 1, 2 and 5 from the tree row in the data (`Position_Row` 10/11/12/15), but the methods mention the "1st and 3rd rows"; please check. In the results, Figure 7B is cited as "Figure 5B" and Figure 8 as "Figure 6".
 
 
+## Revision notes (09.12.2026)
+
+This script was revised with the help of Claude Code (model Claude Opus 5.5, Anthropic).
+
+- Sampling design: figure of the sampling design added at the beginning (`images/Microbiome_v4.png`).
+- Sampling positions: the grapevine samples were collected in the tree row and 1, 3 and 5 rows away from it, as in the methods (checked with the co-author). The level `2_Row` in the data is the row 3 rows away, so it is now labelled "3 rows away" in the figures and tables. Figure S2B must be corrected.
+- Common names: willow and grapevine are used instead of Salix and Vitis in all figures (Figures 7, 8, S5, S6, S7) and in Table S6 (`species_labels`, `habitat_labels`, `position_labels`). The data still use Salix and Vine.
+- Figure 7C: the eight grapevine root samples contaminated with willow DNA are now also labelled in C (same samples as in B), to show that they contain less grapevine DNA (0–23 % vs 34–76 % in the other grapevine samples). `plot_root_otu()` now takes the list of samples to label (`label_samples`) instead of a threshold.
+- Table S5 was renumbered Table S6 (chunk `table_S6_word`, file `manuscript/Table_S6_soil_fungi_PERMANOVA.docx`).
+- Beta diversity simplified to two analyses:
+    1. PCoA of all the samples with all the OTUs, including the plant DNA (`physeq_all_norm`; Figure S7, `figures/PCoA_all_samples.png`, replaces `AMF_PCoA_all.png`). It shows the willow contamination: the eight contaminated grapevine root samples (labelled) group with the willow roots or lie between them and the other grapevine roots. With only the fungal or only the AMF OTUs, they do not group with the willow roots. PCo1 explains 26.3 %, as in the manuscript.
+    2. PCoA (Figure 8) and PERMANOVA (Table S6) of the soil samples with only the Glomeromycota OTUs (AMF), instead of all Fungi. Table S6 now has a single set of columns. The root PERMANOVA and the root PCoA (`Vitiforst_AMF_PCoA_root.png`) were removed.
+- New AMF results (soil): no effect of the position relative to the tree (R2 = 11 %, p = 0.63) or of the distance to the tree among the grapevine soils (p = 0.66); slope position has the largest effect (R2 = 17.9 %; p < 0.001 with free permutation of the samples, p = 0.067 with permutation of whole blocks); willow row R2 = 4.7 % (p = 0.07 and 0.80); homogeneous dispersion. PCoA axes 17.0 % and 13.8 %.
+- To update in the manuscript:
+    - Results, soil AMF: p = 0.306 and 13.7 % (all Fungi, before the revision) become p = 0.63 and 17.9 % (AMF); report that the p-value of the slope position depends on the permutation scheme.
+    - Results, willow contamination: "Figure 5B" should be "Figure 7B", "two rows" should be "three rows", and Figure 7C can be cited (less grapevine DNA in the contaminated samples). Figure 8 is cited as "Figure 6".
+    - Methods: the PCoA and PERMANOVA of the soil use only the Glomeromycota OTUs; the PCoA of all the samples uses all the OTUs.
+    - Figure S2B: 3 rows instead of 2 rows.
+- Control samples (new section "Control samples", `figures/controls.png`): number of sequences of the 10 controls compared with the field samples, phylum composition of each control, dominant OTU of each control and its abundance in the field samples. PCR blanks: 22 and 30 sequences; positive controls: AMF and a plant OTU of the inoculum; negative controls: 49 to 31,801 sequences, each dominated by one contaminant OTU (e.g. *Malassezia*) that is rare in the field samples (at most 4.2 %). The AMF of the inoculum found in the grapevine roots (ZOTU68, ZOTU2185) are not cross-contamination from the positive control, because the plant OTU of the inoculum is absent from the field samples. No OTU needs to be removed.
+- The old figures `figures/AMF_PCoA_all.png` and `figures/Vitiforst_AMF_PCoA_root.png` are no longer produced and can be deleted.
+
+
 ## to do
-- check code revisions from Claude and decide which dataset to use
-- if only Glomeromycota (which makes sense since that is what was initially planned) simplify the script!
-- decide what to do with the PERMANOVA
+- check code revisions from Claude and decide which dataset to use (done 09.12.2026: Glomeromycota only for the soil PCoA and PERMANOVA)
+- if only Glomeromycota (which makes sense since that is what was initially planned) simplify the script! (done 09.12.2026)
+- decide what to do with the PERMANOVA (done 09.12.2026: blocked PERMANOVA on the AMF, Table S6)
