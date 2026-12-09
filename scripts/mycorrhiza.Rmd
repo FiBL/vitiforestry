@@ -361,7 +361,7 @@ table_phylum %>% filter(Sample_Type=="Soil")
 
 The control samples were removed from the analyses above. Here we check them:
 
-- 6 negative controls, two processed with each type of sample (grapevine roots, willow roots, soil);
+- 6 extraction-negative controls (water instead of sample), two processed with each type of sample (grapevine roots, willow roots, soil);
 - 2 positive controls (DNA extracted from an AMF inoculum);
 - 2 PCR blanks (no-template controls, water instead of DNA).
 
@@ -381,9 +381,9 @@ sample_groups <- c(
   "Root_Vine"          = "Grapevine roots",
   "Soil_Salix"         = "Willow soil",
   "Soil_Vine"          = "Grapevine soil",
-  "Neg_Ctrl_Vineroot"  = "Negative control\n(grapevine roots)",
-  "Neg_Ctrl_Salixroot" = "Negative control\n(willow roots)",
-  "Neg_Ctrl_Soil"      = "Negative control\n(soil)",
+  "Neg_Ctrl_Vineroot"  = "Extraction blank\n(grapevine roots)",
+  "Neg_Ctrl_Salixroot" = "Extraction blank\n(willow roots)",
+  "Neg_Ctrl_Soil"      = "Extraction blank\n(soil)",
   "Pos_Ctrl_AMF"       = "Positive control\n(AMF inoculum)",
   "No_Template_Ctrl"   = "PCR blank\n(no template)")
 
