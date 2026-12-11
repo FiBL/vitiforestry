@@ -162,6 +162,18 @@ OTU library was prepared by Jean-Claude Walser in March 2024.
 
 The control samples are removed here; they are analysed in the section "Control samples".
 
+The phyloseq objects are named after the processing step:
+
+| Object | Content |
+|---|---|
+| `physeq_import` | OTU table as imported: all OTUs, 70 samples (field samples and controls) |
+| `physeq_field` | the 60 field samples (30 roots, 30 rhizosphere soils), with their sample data |
+| `physeq_filtered` | OTUs with more than 2 reads in at least one sample (all eukaryotes, including plant DNA) |
+| `physeq_filtered_norm` | `physeq_filtered` as relative abundances (Figures S5, 7 and S7) |
+| `physeq_fungi` | `physeq_filtered`, Fungi only (sequences per sample, rarefaction, alpha diversity) |
+| `physeq_amf`, `physeq_amf_norm` | `physeq_fungi`, Glomeromycota only, as counts and relative abundances |
+| `physeq_amf_soil` | `physeq_amf_norm`, soil samples only (Figure 8, Table S6) |
+
 # OTU table
 
 ```{r}
@@ -170,28 +182,28 @@ The control samples are removed here; they are analysed in the section "Control 
 #import OTU table
 otufile      <- "../data/mycorrhiza/p1089_run240327_ITS_ZOTU_c97_Count_UNITEallEuk.txt"
 
-physeq <- import_qiime(otufilename = otufile, verbose=FALSE)
+physeq_import <- import_qiime(otufilename = otufile, verbose=FALSE)
 
 
-physeq
+physeq_import
 
-(n1 <- sum(otu_table(physeq)))
+(n1 <- sum(otu_table(physeq_import)))
 
 # to do: tidyverse
 ```
 
-The initial OTU table has `r nsamples(physeq)` samples and `r n1` sequences and `r ntaxa(physeq)` otus.
+The initial OTU table has `r nsamples(physeq_import)` samples and `r n1` sequences and `r ntaxa(physeq_import)` otus.
 
 
 
 ```{r, eval = FALSE}
-sum(otu_table(physeq))
+sum(otu_table(physeq_import))
 
-nsamples(physeq)
+nsamples(physeq_import)
 
-sum(otu_table(physeq))/nsamples(physeq)
+sum(otu_table(physeq_import))/nsamples(physeq_import)
 
-number_sequences_perSample <-sample_sums(physeq)
+number_sequences_perSample <-sample_sums(physeq_import)
 
 mean(number_sequences_perSample)
 
@@ -210,14 +222,17 @@ sd(number_sequences_perSample)
 
 
 
-# intersect(sample_names(physeq), rownames(sample_table))
-# setdiff(sample_names(physeq), rownames(sample_table))
-# setdiff(rownames(sample_table), sample_names(physeq) )
+# intersect(sample_names(physeq_import), rownames(sample_table))
+# setdiff(sample_names(physeq_import), rownames(sample_table))
+# setdiff(rownames(sample_table), sample_names(physeq_import) )
 
 
 
+# adding the sample data keeps only the samples of sample_table: the 60 field samples
+physeq_field <- physeq_import
+sample_data(physeq_field)  <- sample_table
 
-sample_data(physeq)  <- sample_table
+physeq_field
 
 
 ```
@@ -230,24 +245,25 @@ sample_data(physeq)  <- sample_table
 
 
 ```{r}
-# remove OTUs which are absent in this field experiment and singletons
+# remove OTUs which are absent in this field experiment, singletons and doubletons:
+# keep the OTUs with more than 2 reads in at least one sample
 
 flist    <- filterfun(kOverA(1, 2)) # k samples with more than A reads
 
 
-physeq <- filter_taxa(physeq, flist, TRUE)
+physeq_filtered <- filter_taxa(physeq_field, flist, TRUE)
 # https://github.com/joey711/phyloseq/issues/671
 
 
-physeq
+physeq_filtered
 
-n3 <-sum(otu_table(physeq))
+n3 <-sum(otu_table(physeq_filtered))
 
 ```
 
-After removing the singletons, the OTU table has `r nsamples(physeq)` samples and `r n3` sequences, which represents `r round(n3/n1*100,2)` \% sequences of the OTU table.
+After removing the singletons and doubletons, the OTU table has `r nsamples(physeq_filtered)` samples and `r n3` sequences, which represents `r round(n3/n1*100,2)` \% sequences of the OTU table.
 
-Mean number of sequences per sample is `r round(n3/nsamples(physeq),2)`.
+Mean number of sequences per sample is `r round(n3/nsamples(physeq_filtered),2)`.
 
 
 
@@ -259,7 +275,7 @@ Mean number of sequences per sample is `r round(n3/nsamples(physeq),2)`.
 
 ```{r, echo=TRUE}
 
-physeq_norm<-  transform_sample_counts(physeq, function(x) x / sum(x) )
+physeq_filtered_norm <-  transform_sample_counts(physeq_filtered, function(x) x / sum(x) )
 
 
 
@@ -273,7 +289,7 @@ physeq_norm<-  transform_sample_counts(physeq, function(x) x / sum(x) )
 
 
 # aggregate the OTUs with same Phylum names
-dat_merge <- tax_glom(physeq = physeq_norm, 
+dat_merge <- tax_glom(physeq = physeq_filtered_norm, 
                       "Phylum", NArm = FALSE) 
 #colSums(otu_table(dat_merge))
 
@@ -372,8 +388,9 @@ All the sequences are used (no filtering of singletons, plant DNA or non-fungal 
 sample_table_all <- read.table("../data/mycorrhiza/Sample_Excel.txt", header = TRUE) %>%
   column_to_rownames("jean_claude")
 
-physeq_raw <- import_qiime(otufilename = otufile, verbose = FALSE)
-sample_data(physeq_raw) <- sample_table_all
+# imported OTU table (all 70 samples) with the full sample table
+physeq_all_samples <- physeq_import
+sample_data(physeq_all_samples) <- sample_table_all
 
 # sample groups, field samples first, then the controls
 sample_groups <- c(
@@ -387,8 +404,8 @@ sample_groups <- c(
   "Pos_Ctrl_AMF"       = "Positive control\n(AMF inoculum)",
   "No_Template_Ctrl"   = "PCR blank\n(no template)")
 
-reads_all <- tibble(sample = sample_names(physeq_raw),
-                    reads = sample_sums(physeq_raw)) %>%
+reads_all <- tibble(sample = sample_names(physeq_all_samples),
+                    reads = sample_sums(physeq_all_samples)) %>%
   left_join(sample_table_all %>% rownames_to_column("sample"), by = "sample") %>%
   mutate(control = !Sample_Type %in% c("Soil", "Root"),
          group = if_else(control, Sample_Specification,
@@ -419,7 +436,7 @@ reads_all %>%
 ## Community composition of the controls
 
 ```{r controls_composition}
-physeq_ctrl <- prune_samples(control_samples, physeq_raw)
+physeq_ctrl <- prune_samples(control_samples, physeq_all_samples)
 physeq_ctrl <- prune_taxa(taxa_sums(physeq_ctrl) > 0, physeq_ctrl)
 
 # phylum level, same rules and colours as Figure S5
@@ -504,11 +521,11 @@ if(makeFig == TRUE) ggsave(
 For each control, the most abundant OTU, and its relative abundance in the 60 field samples.
 
 ```{r controls_dominant}
-rel_raw <- as(otu_table(transform_sample_counts(physeq_raw, function(x) 100 * x / sum(x))),
+rel_raw <- as(otu_table(transform_sample_counts(physeq_all_samples, function(x) 100 * x / sum(x))),
               "matrix")
-if (!taxa_are_rows(physeq_raw)) rel_raw <- t(rel_raw)
+if (!taxa_are_rows(physeq_all_samples)) rel_raw <- t(rel_raw)
 
-tax_raw <- as.data.frame(tax_table(physeq_raw))
+tax_raw <- as.data.frame(tax_table(physeq_all_samples))
 
 # summary of one OTU in the field samples
 otu_in_field <- function(o) {
@@ -579,19 +596,19 @@ The OTUs are ranked by their mean relative abundance across the 30 root samples 
 
 ```{r}
 
-physeq_root <-  subset_samples(physeq, Sample_Type == "Root") 
+physeq_filtered_root <-  subset_samples(physeq_filtered, Sample_Type == "Root") 
 
-physeq_root_norm <- subset_samples(physeq_norm, Sample_Type == "Root")
+physeq_filtered_root_norm <- subset_samples(physeq_filtered_norm, Sample_Type == "Root")
 
 top_n <- 10
 
 rank_df <- tibble(
-  OTU = taxa_names(physeq_root_norm),
-  mean_abundance = 100 * rowMeans(as(otu_table(physeq_root_norm), "matrix")),
-  total_reads = taxa_sums(physeq_root)
+  OTU = taxa_names(physeq_filtered_root_norm),
+  mean_abundance = 100 * rowMeans(as(otu_table(physeq_filtered_root_norm), "matrix")),
+  total_reads = taxa_sums(physeq_filtered_root)
 ) %>%
   left_join(
-    as.data.frame(tax_table(physeq_root_norm)) %>%
+    as.data.frame(tax_table(physeq_filtered_root_norm)) %>%
       rownames_to_column("OTU") %>%
       dplyr::select(OTU, Phylum, Genus),
     by = "OTU"
@@ -659,7 +676,7 @@ position_labels_2lines <- sub(", ", "\n", position_labels)
 # relative abundance (%) of one OTU in all 30 root samples
 # (relative abundance computed on all the OTUs)
 get_root_otu <- function(otu) {
-  df <- psmelt(prune_taxa(otu, physeq_root_norm)) %>%
+  df <- psmelt(prune_taxa(otu, physeq_filtered_root_norm)) %>%
     mutate(Abundance = 100 * Abundance,
            Sample_Category_Lab = factor(Sample_Category_Lab,
                                         levels = position_levels)) %>%
@@ -769,30 +786,92 @@ if(makeFig == TRUE) ggsave(
 
 ```
 
+## Share of Glomeromycota in the root samples (Figure S5)
+
+The share of Glomeromycota is calculated from the relative abundances with all the OTUs (`physeq_filtered_norm`, as in Figure S5), and also as a share of the fungal sequences only. The grapevine root samples are split into those that contained willow DNA (`samples_contaminated`, Figure 7) and the others.
+
+```{r glomeromycota_share}
+tax_filtered <- as.data.frame(tax_table(physeq_filtered_norm))
+rel_filtered <- as(otu_table(physeq_filtered_norm), "matrix") * 100   # % of all sequences
+
+is_glom  <- tax_filtered$Phylum %in% "Glomeromycota"
+is_fungi <- tax_filtered$Kingdom %in% "Fungi"
+is_plant <- tax_filtered$Phylum %in% "Anthophyta"
+
+glom_share <- data.frame(sample_data(physeq_filtered_norm)) %>%
+  rownames_to_column("sample") %>%
+  mutate(glom  = colSums(rel_filtered[is_glom, , drop = FALSE])[sample],
+         fungi = colSums(rel_filtered[is_fungi, , drop = FALSE])[sample],
+         plant = colSums(rel_filtered[is_plant, , drop = FALSE])[sample],
+         glom_of_fungi = 100 * glom / fungi,
+         glom_reads = colSums(as(otu_table(physeq_filtered), "matrix")[is_glom, , drop = FALSE])[sample],
+         group = case_when(
+           Sample_Type == "Root" & Sample_Specification == "Salix" ~ "Willow roots",
+           Sample_Type == "Root" & Sample_Name %in% samples_contaminated ~ "Grapevine roots with willow DNA",
+           Sample_Type == "Root" ~ "Grapevine roots without willow DNA",
+           Sample_Specification == "Salix" ~ "Willow rhizosphere soil",
+           TRUE ~ "Grapevine rhizosphere soil"),
+         group = factor(group, levels = c("Willow roots",
+                                          "Grapevine roots with willow DNA",
+                                          "Grapevine roots without willow DNA",
+                                          "Willow rhizosphere soil",
+                                          "Grapevine rhizosphere soil")))
+
+stopifnot(!any(is.na(glom_share$glom)), sum(glom_share$group == "Grapevine roots with willow DNA") == 8)
+
+med_range <- function(x, d = 1) {
+  sprintf(paste0("%.", d, "f (%.", d, "f–%.", d, "f)"), median(x), min(x), max(x))
+}
+
+glom_table <- glom_share %>%
+  group_by(group) %>%
+  summarise(n = n(),
+            `Glomeromycota, % of all sequences` = med_range(glom),
+            `Plant DNA, % of all sequences` = med_range(plant),
+            `Fungi, % of all sequences` = med_range(fungi),
+            `Glomeromycota, % of fungal sequences` = med_range(glom_of_fungi),
+            `Samples with at most 10 Glomeromycota sequences` = sum(glom_reads <= 10)) %>%
+  rename(Samples = group)
+
+knitr::kable(glom_table, caption = "Median (range) across samples.")
+
+# root samples one by one
+glom_share %>%
+  filter(Sample_Type == "Root") %>%
+  arrange(group, glom) %>%
+  dplyr::select(group, Sample_Name, Sample_Category_Lab, glom, glom_reads, plant, fungi, glom_of_fungi) %>%
+  mutate(across(c(glom, plant, fungi, glom_of_fungi), ~ round(.x, 1))) %>%
+  knitr::kable()
+
+if(makeFig == TRUE) write_csv(glom_table, "../results/Glomeromycota_share_per_sample_group.csv")
+```
+
+Interpretation:
+
+- Glomeromycota are almost absent from the willow roots (at most 0.9 % of the sequences; 4 of the 6 samples have at most 10 Glomeromycota sequences: 3 to 10 sequences), but abundant in the grapevine roots without willow DNA (median 34 %).
+- The grapevine root samples with willow DNA have intermediate values (median 16 %), as expected for a mixture of willow and grapevine roots. This is mostly a dilution by the willow DNA: as a share of the fungal sequences, Glomeromycota are similar in the grapevine roots with and without willow DNA (median 66 % and 75 %).
+- The ranges overlap: two grapevine samples without willow DNA, both 5 rows from the trees (R29, R19), also have few Glomeromycota. No test is done, because all the samples with willow DNA were collected close to the trees (confounded with the position).
+- In the rhizosphere soil, plant DNA is nearly absent and Glomeromycota dominate in both species (median 65 % for grapevine, 59 % for willow).
+
 # Remove plant and other non-fungal sequences
 
 Here we decide to keep only those sequences which are Fungi as Kingdom.
 
-The relative abundances (`physeq_norm`) must be calculated again after this filtering. The relative abundances with all the OTUs are kept as `physeq_all_norm` for the PCoA of all the samples, which shows the willow contamination.
+The fungal OTUs are in `physeq_fungi`. The relative abundances with all the OTUs (`physeq_filtered_norm`) are still used for the PCoA of all the samples, which shows the willow contamination.
 
 We also make a subset with only the Glomeromycota (the arbuscular mycorrhizal fungi, AMF), which we use for the PCoA and PERMANOVA of the soil samples.
 
 ```{r}
-# relative abundances with all the OTUs (including plant DNA), for the PCoA of all samples
-physeq_all_norm <- physeq_norm
-
-physeq <- subset_taxa(
-  physeq,
+physeq_fungi <- subset_taxa(
+  physeq_filtered,
   Kingdom == "Fungi"
 )
 
-physeq_norm <- transform_sample_counts(physeq, function(x) x / sum(x))
-
-physeq_amf <- subset_taxa(physeq, Phylum == "Glomeromycota")
+physeq_amf <- subset_taxa(physeq_fungi, Phylum == "Glomeromycota")
 
 physeq_amf_norm <- transform_sample_counts(physeq_amf, function(x) x / sum(x))
 
-physeq
+physeq_fungi
 physeq_amf
 ```
 
@@ -817,9 +896,9 @@ The willow root samples contain almost no Glomeromycota sequences (fewer than 20
 
 
 
-number_sequences_perSample <-sample_sums(physeq)
+number_sequences_perSample <-sample_sums(physeq_fungi)
 
-nb_sequences_samples<- cbind("number_sequences_perSample" = number_sequences_perSample, sample_data(physeq))
+nb_sequences_samples<- cbind("number_sequences_perSample" = number_sequences_perSample, sample_data(physeq_fungi))
 
 ```
 
@@ -876,7 +955,7 @@ There is no evidence for an effect of habitat type, so no need to rarefy the dat
 
 ```{r prepare_rarefaction_plot, include=FALSE}
 
-for_vegan <-t(as.data.frame(otu_table(physeq, 
+for_vegan <-t(as.data.frame(otu_table(physeq_fungi, 
                                                  taxa_are_rows =TRUE)))
 
 # default plot is all in black, with black lines for the number of samples
@@ -898,15 +977,15 @@ plot_data <- rarefaction_all %>%
   tibble(data = ., sample = seq_along(.)) %>%
   unnest(data)
 
-stopifnot(identical(sort(unique(plot_data$sample)), 1:NROW(sample_data(physeq))))
+stopifnot(identical(sort(unique(plot_data$sample)), 1:NROW(sample_data(physeq_fungi))))
 ```
 
 
 ```{r, eval = TRUE}
-min_number <-min(sample_sums(physeq))
+min_number <-min(sample_sums(physeq_fungi))
 
 ## color by habitat
-plot_data$color <- sample_data(physeq)$habitat_species [plot_data$sample]
+plot_data$color <- sample_data(physeq_fungi)$habitat_species [plot_data$sample]
 
 
 pp <- ggplot(plot_data) +
@@ -938,7 +1017,7 @@ if(makeFig == TRUE) ggsave("../figures/AMF_rarefaction.png",
 
 
 
-Vertical line shows the field with the lowest number of sequences (`r min(colSums(otu_table(physeq)))`).
+Vertical line shows the field with the lowest number of sequences (`r min(colSums(otu_table(physeq_fungi)))`).
 
 As expected, the soil samples are more diverse than the root samples. The root selects a subset of microbes which can establish in the roots. Or the microbes living inside the roots are specialized for this special environment.
 
@@ -952,22 +1031,22 @@ but only use them to describe the rarefaction plot
 
 ```{r, echo= TRUE}
 
-richness <- specnumber(otu_table(physeq), MARGIN = 2)
+richness <- specnumber(otu_table(physeq_fungi), MARGIN = 2)
 
 # Jost Diversity
-shannon <- exp(diversity(otu_table(physeq), MARGIN = 2))
+shannon <- exp(diversity(otu_table(physeq_fungi), MARGIN = 2))
 
 # Hill's ratio also called Sheldon's evenness
 evenness <- shannon/richness
 
-number_sequences_perSample <-sample_sums(physeq)
+number_sequences_perSample <-sample_sums(physeq_fungi)
 
 
 ```
 
 ```{r}
 ## to do: tidyverse
-diversity_physeq<-cbind(richness, shannon, evenness, number_sequences_perSample, sample_data(physeq))
+diversity_physeq<-cbind(richness, shannon, evenness, number_sequences_perSample, sample_data(physeq_fungi))
 
 #levels(as.factor(diversity_physeq$Sample_Category_Lab))
 
@@ -991,14 +1070,14 @@ diversity_physeq %>% group_by(habitat_species,
 
 ```{r}
 ## REVISION
-for_vegan <- as(otu_table(physeq), "matrix")
+for_vegan <- as(otu_table(physeq_fungi), "matrix")
 
 for_vegan <- t(for_vegan)          # vegan wants samples as rows
 
-rich <- data.frame(sample_data(physeq),
+rich <- data.frame(sample_data(physeq_fungi),
                    richness_rare = vegan::rarefy(for_vegan, sample = 8219),   # expected richness at 8,219
-                   richness_obs  = estimate_richness(physeq, measures = "Observed")$Observed,
-                   depth         = sample_sums(physeq))
+                   richness_obs  = estimate_richness(physeq_fungi, measures = "Observed")$Observed,
+                   depth         = sample_sums(physeq_fungi))
 
 rich %>% 
   group_by(habitat_species) %>%
@@ -1033,13 +1112,13 @@ All OTUs (including the plant DNA), Bray-Curtis. The eight grapevine root sample
 
 ```{r PCoA_all, fig.height = 5}
 
-pcoa_all <- ordinate(physeq_all_norm, "PCoA", distance = "bray")
+pcoa_all <- ordinate(physeq_filtered_norm, "PCoA", distance = "bray")
 
 all_pct <- sprintf("%.1f", 100 * pcoa_all$values$Relative_eig[1:2])
 
 all_scores <- data.frame(pcoa_all$vectors[, 1:2]) %>%
   rownames_to_column("sample") %>%
-  left_join(data.frame(sample_data(physeq_all_norm)) %>% rownames_to_column("sample"),
+  left_join(data.frame(sample_data(physeq_filtered_norm)) %>% rownames_to_column("sample"),
             by = "sample") %>%
   mutate(habitat_species = factor(habitat_species, levels = names(color_plot)))
 
@@ -1084,9 +1163,9 @@ if(makeFig == TRUE)
 
 ```{r}
 # Glomeromycota OTUs only, soil samples only
-physeq_soil <- subset_samples(physeq_amf_norm, Sample_Type == "Soil")
-physeq_soil <- prune_taxa(taxa_sums(physeq_soil) > 0, physeq_soil)
-physeq_soil
+physeq_amf_soil <- subset_samples(physeq_amf_norm, Sample_Type == "Soil")
+physeq_amf_soil <- prune_taxa(taxa_sums(physeq_amf_soil) > 0, physeq_amf_soil)
+physeq_amf_soil
 ```
 
 ### PERMANOVA: design
@@ -1146,7 +1225,7 @@ permanova_soil <- function(phy_soil, nperm = 9999) {
   bind_rows(t_position, t_distance, t_disp)
 }
 
-permanova_table <- permanova_soil(physeq_soil)
+permanova_table <- permanova_soil(physeq_amf_soil)
 
 permanova_table %>%
   mutate(across(c(R2, F), ~ round(.x, 3)),
@@ -1273,13 +1352,13 @@ Both panels show the same ordination (Glomeromycota OTUs, Bray-Curtis), coloured
 
 ```{r}
 
-physeq_soil_PCoA <- ordinate(physeq_soil, "PCoA", distance = "bray")
+pcoa_amf_soil <- ordinate(physeq_amf_soil, "PCoA", distance = "bray")
 
-axis_pct <- sprintf("%.1f", 100 * physeq_soil_PCoA$values$Relative_eig[1:2])
+axis_pct <- sprintf("%.1f", 100 * pcoa_amf_soil$values$Relative_eig[1:2])
 
-soil_scores <- data.frame(physeq_soil_PCoA$vectors[, 1:2]) %>%
+soil_scores <- data.frame(pcoa_amf_soil$vectors[, 1:2]) %>%
   rownames_to_column("sample") %>%
-  left_join(data.frame(sample_data(physeq_soil)) %>% rownames_to_column("sample"),
+  left_join(data.frame(sample_data(physeq_amf_soil)) %>% rownames_to_column("sample"),
             by = "sample") %>%
   mutate(Sample_Category_Lab = factor(Sample_Category_Lab, levels = position_levels),
          Slope_Position = factor(Slope_Position, levels = slope_levels))
@@ -1421,6 +1500,19 @@ This script was revised with the help of Claude Code (model Claude Opus 5.5, Ant
 - AMF PERMANOVA simplified (Table S6): only the factor of the design, the position relative to the trees, is tested (all soils, and grapevine soils only), with permutations within blocks. Slope position and willow row are no longer tested (free permutation and permutation of whole blocks removed, as well as the dispersion test for slope position), because they only describe how the vineyard was sampled; they define the blocks. Decision of the author (Natacha Bodenhausen), as for the soil properties. Figure 8B is kept to describe the data.
 - The old figures `figures/AMF_PCoA_all.png` and `figures/Vitiforst_AMF_PCoA_root.png` are no longer produced and can be deleted.
 
+
+## Revision notes (11.12.2026)
+
+This script was revised with the help of Claude Code (model Claude Opus 5.5, Anthropic).
+
+- The phyloseq objects are renamed after the processing step, so that each name says which data it contains (overview table in the section "OTU table"). Before, `physeq` was overwritten three times (imported table, filtered table, Fungi only):
+    - `physeq` (import) → `physeq_import`; after adding the sample data (60 field samples) → `physeq_field`; after filtering the OTUs → `physeq_filtered`; Fungi only → `physeq_fungi`.
+    - `physeq_norm` (all OTUs) and `physeq_all_norm` → `physeq_filtered_norm`; `physeq_root` and `physeq_root_norm` → `physeq_filtered_root` and `physeq_filtered_root_norm`; `physeq_soil` → `physeq_amf_soil`; `physeq_soil_PCoA` → `pcoa_amf_soil`; `physeq_raw` (controls) → `physeq_all_samples`.
+- The relative abundances of the fungal OTUs (`physeq_norm` after the Fungi filter) were never used and were removed.
+- The controls section no longer imports the OTU table a second time: `physeq_all_samples` is a copy of `physeq_import` with the full sample table.
+- The OTU filter `kOverA(1, 2)` keeps the OTUs with more than 2 reads in at least one sample, so it removes singletons and doubletons; the comment and the text were corrected.
+- The rarefaction curves (Figure S6), the number of sequences per sample and the alpha diversity use `physeq_fungi`: fungal OTUs, 60 field samples, raw counts. No result changed.
+- New chunk `glomeromycota_share` (after Figure 7): share of Glomeromycota per sample group (willow roots, grapevine roots with and without willow DNA, rhizosphere soils), as a share of all sequences and of the fungal sequences, for the paragraph on Figure S5. Saved as `results/Glomeromycota_share_per_sample_group.csv`.
 
 ## to do
 - check code revisions from Claude and decide which dataset to use (done 09.12.2026: Glomeromycota only for the soil PCoA and PERMANOVA)
